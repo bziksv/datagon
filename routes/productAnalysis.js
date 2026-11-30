@@ -87,8 +87,8 @@ const PLAYBOOK_COLS = `
     pb.status AS playbook_status,
     pb.step_index AS playbook_step_index,
     pb.steps_json AS playbook_steps_json,
-    pb.review_due AS playbook_review_due,
-    pb.expiry_date AS playbook_expiry_date`;
+    DATE_FORMAT(pb.review_due, '%Y-%m-%d') AS playbook_review_due,
+    DATE_FORMAT(pb.expiry_date, '%Y-%m-%d') AS playbook_expiry_date`;
 
 function playbookFromSql(selectSql, whereExtra) {
     return `FROM (${selectSql}) r

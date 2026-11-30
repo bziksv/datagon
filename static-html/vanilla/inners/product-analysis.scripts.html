@@ -2115,7 +2115,7 @@
             body.innerHTML = (meta.scenarios || []).map(function (s) {
               var suggested = pack.suggestion === s.key;
               var date = s.key === "expiry"
-                ? '<label class="d-block small mt-2 mb-0">Годен до <input type="date" class="form-control form-control-sm mt-1" id="dg-pa-pb-expiry"></label>'
+                ? '<label class="d-block small mt-2 mb-0">Годен до <input type="date" min="2000-01-01" max="2099-12-31" class="form-control form-control-sm mt-1" id="dg-pa-pb-expiry"></label>'
                 : "";
               return '<div class="dg-pa-pb-choice' + (suggested ? " is-suggested" : "") + '">' +
                 '<div><div class="dg-pa-pb-choice-title">' + esc(s.title) +
@@ -2136,7 +2136,8 @@
           }
           html += "</div>";
           if (st.scenario === "expiry") {
-            html += '<label class="d-block mb-3">Годен до <input type="date" class="form-control form-control-sm mt-1" id="dg-pa-pb-expiry" value="' + esc(st.expiry_date || "") + '"></label>';
+            var expVal = /^(19|20)\d{2}-\d{2}-\d{2}$/.test(String(st.expiry_date || "")) ? String(st.expiry_date) : "";
+            html += '<label class="d-block mb-3">Годен до <input type="date" min="2000-01-01" max="2099-12-31" class="form-control form-control-sm mt-1" id="dg-pa-pb-expiry" value="' + esc(expVal) + '"' + (write ? "" : " disabled") + "></label>";
           }
           if (st.phase === "too_early") {
             html += '<p class="dg-pa-pb-hint">До срока ещё больше полугода. Сценарий срока годности рано начинать.</p>';
@@ -2235,8 +2236,8 @@
             if (extra.scenario === "expiry") {
               var dateEl = document.getElementById("dg-pa-pb-expiry");
               extra.expiry_date = dateEl ? dateEl.value : "";
-              if (!extra.expiry_date) {
-                toastPa("danger", "Сначала укажите, до какой даты годен");
+              if (!/^(19|20)\d{2}-\d{2}-\d{2}$/.test(extra.expiry_date)) {
+                toastPa("danger", "Сначала укажите корректную дату, до которой годен");
                 return;
               }
             }
@@ -2244,6 +2245,11 @@
           } else if (act) {
             var noteEl = document.getElementById("dg-pa-pb-note");
             var actExtra = noteEl ? { note: noteEl.value } : {};
+            if (pack && pack.state && pack.state.scenario === "expiry") {
+              var actDateEl = document.getElementById("dg-pa-pb-expiry");
+              var actExp = actDateEl ? String(actDateEl.value || "") : "";
+              if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(actExp)) actExtra.expiry_date = actExp;
+            }
             post(act.getAttribute("data-dg-pb-act"), actExtra).then(afterPost);
           } else if (force) {
             post("advance_after_review", { force: true }).then(afterPost);
@@ -2281,7 +2287,10 @@
         document.getElementById("dg-pa-playbook-body").addEventListener("change", function (ev) {
           if (ev.target.id !== "dg-pa-pb-expiry") return;
           if (!pack || !pack.state || !pack.state.scenario) return;
-          post("set_expiry", { expiry_date: ev.target.value }).then(afterPost);
+          var nextExp = String(ev.target.value || "");
+          if (!/^(19|20)\d{2}-\d{2}-\d{2}$/.test(nextExp)) return;
+          if (nextExp === String(pack.state.expiry_date || "")) return;
+          post("set_expiry", { expiry_date: nextExp }).then(afterPost);
         });
 
         document.getElementById("dg-pa-playbook-reset-ok").addEventListener("click", function () {
