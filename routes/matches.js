@@ -3494,6 +3494,8 @@ module.exports = (db, settings) => {
             const mySiteMeta = new Map();
 
             const enrichJobs = [];
+            // Existing matches keep their URLs even if the page was reclassified.
+            // Product-only filtering belongs to candidate generation, not enrichment.
             // SKU и имя — независимые выборки (не else-if): иначе при наличии любых
             // competitor_sku на странице совпадения «только по названию» (sku NULL)
             // остаются без competitor_url / цены, хотя строка есть в Результатах.
@@ -3504,10 +3506,8 @@ module.exports = (db, settings) => {
                         const [compRows] = await db.query(
                             `SELECT p.project_id, p.sku, p.product_name, p.price, p.currency, p.url, p.parsed_at, p.id
                              FROM prices p
-                             ${SQL_PRICES_PRODUCT_JOIN}
                              WHERE p.project_id IN (${compSiteIds.map(() => '?').join(',')})
                                AND p.sku IN (${compSkus.map(() => '?').join(',')})
-                               AND ${SQL_PRICES_IS_PRODUCT}
                              ORDER BY p.parsed_at DESC, p.id DESC
                              LIMIT 2000`,
                             params
@@ -3529,10 +3529,8 @@ module.exports = (db, settings) => {
                         const [compRows] = await db.query(
                             `SELECT p.project_id, p.sku, p.product_name, p.price, p.currency, p.url, p.parsed_at, p.id
                              FROM prices p
-                             ${SQL_PRICES_PRODUCT_JOIN}
                              WHERE p.project_id IN (${compSiteIds.map(() => '?').join(',')})
                                AND p.product_name IN (${compNames.map(() => '?').join(',')})
-                               AND ${SQL_PRICES_IS_PRODUCT}
                              ORDER BY p.parsed_at DESC, p.id DESC
                              LIMIT 2000`,
                             params

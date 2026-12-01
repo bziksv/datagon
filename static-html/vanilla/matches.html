@@ -5449,7 +5449,7 @@
             m.my_cms_product_id || m.my_source_id || "",
             m.my_site_cms_type || ""
           );
-          var competitorUrl = buildSiteUrl(m.competitor_url || m.competitor_domain || "");
+          var competitorUrl = buildSiteUrl(m.competitor_url || "");
 
           var tr = document.createElement("tr");
           var tdSt = document.createElement("td");
