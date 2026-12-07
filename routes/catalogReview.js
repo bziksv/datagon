@@ -605,7 +605,7 @@ module.exports = function catalogReviewRouter(db) {
                 .map((value) => ['new', 'working'].includes(value.trim()) ? 'none' : value.trim())
                 .filter((value) => ['none', 'done'].includes(value)))];
             if (contentStatuses.length) {
-                where.push("r.decision = 'keep'");
+                where.push("(r.decision = 'keep' OR (r.decision = 'discontinued' AND r.replacement_kind = 'url'))");
                 const parts = [];
                 if (contentStatuses.includes('none')) parts.push("(r.content_status IS NULL OR r.content_status = '' OR r.content_status IN ('new', 'working'))");
                 if (contentStatuses.includes('done')) parts.push("r.content_status = 'done'");
@@ -947,7 +947,7 @@ module.exports = function catalogReviewRouter(db) {
             const skipped = [];
             for (const row of rows) {
                 const sku = row.sku || String(row.id);
-                if (row.status !== 'with_content') {
+                if (row.status !== 'with_content' && !(row.status === 'done' && row.decision === 'discontinued' && row.replacement_kind === 'url')) {
                     skipped.push({ id: row.id, sku, reason: 'статус контента ставится, когда строка уже у контента' });
                     continue;
                 }

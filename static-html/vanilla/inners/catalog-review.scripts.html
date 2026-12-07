@@ -282,8 +282,11 @@
     if (row.status === "unassigned") return "Не распределено";
     return row.status || "—";
   }
+  function hasContentTask(row) {
+    return row.decision === "keep" || (row.decision === "discontinued" && row.replacement_kind === "url");
+  }
   function contentStatusControl(row) {
-    if (row.decision !== "keep" || row.status !== "with_content") {
+    if (!hasContentTask(row) || (row.status !== "with_content" && row.status !== "done")) {
       var span = document.createElement("span");
       span.textContent = row.decision === "keep" ? (CONTENT_STATUS[row.content_status] || "Не выбрано") : "—";
       return span;
@@ -751,7 +754,7 @@
       tdS.appendChild(personSelect(people.sales, row.sales_user_id, row, "sales"));
       attachFieldLog(tdS, row, "sales_user_id");
       var tdContent = document.createElement("td");
-      if (row.decision === "keep") tdContent.appendChild(personSelect(people.content, row.content_user_id, row, "content"));
+      if (hasContentTask(row)) tdContent.appendChild(personSelect(people.content, row.content_user_id, row, "content"));
       else tdContent.textContent = "—";
       attachFieldLog(tdContent, row, "content_user_id");
       var tdContentStatus = document.createElement("td");
@@ -1422,6 +1425,27 @@
     buildDecisionFilter(["none"]);
     paintCategoryButton();
     paintManagerButton();
+    document.getElementById("dg-cr-apply").click();
+  });
+  document.getElementById("dg-cr-reset").addEventListener("click", function () {
+    document.getElementById("dg-cr-mine").value = "all";
+    document.getElementById("dg-cr-search").value = "";
+    document.getElementById("dg-cr-site").value = "all";
+    ["dg-cr-decision-q", "dg-cr-queue-cat-q", "dg-cr-manager-q", "dg-cr-content-manager-q", "dg-cr-content-status-q"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) { el.value = ""; el.dispatchEvent(new Event("input", { bubbles: true })); }
+    });
+    state.managerIds = [];
+    state.managerNone = false;
+    state.categoryIds = [];
+    state.contentManagerIds = [];
+    state.contentManagerNone = false;
+    state.contentStatuses = [];
+    buildDecisionFilter([]);
+    buildCategoryFilter();
+    buildManagerFilter();
+    buildContentManagerFilter();
+    buildContentFilter([]);
     document.getElementById("dg-cr-apply").click();
   });
   function decisionButtonText(ids) {
