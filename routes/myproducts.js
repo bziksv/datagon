@@ -45,9 +45,7 @@ let myProductsPackColsReady = false;
 const PRICE_HOLD_ALLOWED_DAYS = new Set([30, 60, 90, 180]);
 const MY_PRODUCTS_CACHE_TTL_MS = 120000;
 const MY_PRODUCTS_STATS_CACHE_TTL_MS = 15000;
-const myProductsResponseCache = new Map();
-const myProductsGapSetCache = new Map();
-const myProductsStatsCache = new Map(); // key -> { rows, exp }
+const { myProductsResponseCache, myProductsGapSetCache, myProductsStatsCache, invalidateMyProductsCaches } = require('../lib/datagonMyProductsCache');
 
 /** Единый ключ кэша отбора по Δ — и для списка, и для bulk sync цен. */
 function buildMyProductsGapSetKey(parts) {
@@ -1662,8 +1660,7 @@ function myProductsRouterFactory(db, settings) {
                     updated_at = NOW()
                 WHERE site_id = ? AND source_id = ?
             `, finalParams);
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
 
             const [[afterRow]] = await db.query(
                 `SELECT name, price, stock, currency, source_enabled, updated_at
@@ -2532,8 +2529,7 @@ function myProductsRouterFactory(db, settings) {
                 }
             }
 
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
 
             if (bitrixDirtySiteIds.size > 0 && !priceSyncJob.cancelRequested) {
                 priceSyncJob.message = 'Сброс кэша витрины Bitrix…';
@@ -2627,8 +2623,7 @@ function myProductsRouterFactory(db, settings) {
                  WHERE site_id = ? AND source_id = ?`,
                 [priceNum, hold.until, actorDisplayName, note, siteIdNum, String(product.source_id || '')]
             );
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
             const [[meta]] = await db.query(
                 `SELECT price, currency, price_hold_until, price_hold_by, price_hold_note, updated_at
                  FROM my_products WHERE site_id = ? AND source_id = ? LIMIT 1`,
@@ -2679,8 +2674,7 @@ function myProductsRouterFactory(db, settings) {
                 login: actorLogin,
                 name: actorDisplayName,
             });
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
             const [[meta]] = await db.query(
                 `SELECT price, currency, price_hold_until, price_hold_by, price_hold_note,
                         sticker_no_ru, sticker_discontinued, sticker_not_supplied, sticker_sale, updated_at
@@ -2728,8 +2722,7 @@ function myProductsRouterFactory(db, settings) {
                 login: actorLogin,
                 name: actorDisplayName,
             });
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
             return res.json({
                 success: true,
                 message:
@@ -2847,8 +2840,7 @@ function myProductsRouterFactory(db, settings) {
                 login: actorLogin,
                 name: actorDisplayName,
             });
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
             await logMyProductFieldChange(db, product, 'sale_restore_on_end', null, restoreOnEnd, {
                 action: 'set_sale',
                 source: 'ui',
@@ -2940,8 +2932,7 @@ function myProductsRouterFactory(db, settings) {
                 login: actorLogin,
                 name: actorDisplayName,
             });
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
             const [[fresh]] = await db.query(
                 `SELECT id, site_id, source_id, cms_product_id, sku, price, currency,
                         price_hold_until, sale_price, sale_until,
@@ -3285,8 +3276,7 @@ function myProductsRouterFactory(db, settings) {
                     affected = Number(r.affectedRows || 0);
                 }
             }
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
             return res.json({
                 success: true,
                 dry_run: false,
@@ -3425,8 +3415,7 @@ function myProductsRouterFactory(db, settings) {
                     String(product.source_id || '')
                 ]
             );
-            myProductsResponseCache.clear();
-            myProductsGapSetCache.clear();
+            invalidateMyProductsCaches();
 
             const [[syncMeta]] = await db.query(
                 `SELECT price, currency, comp_sync_at, comp_sync_by, comp_sync_note, updated_at

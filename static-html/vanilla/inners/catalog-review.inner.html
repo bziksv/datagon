@@ -225,11 +225,7 @@
     <div class="card-body">
       <p id="dg-cr-overlay-text" class="mb-2"></p>
       <div id="dg-cr-overlay-replacement" class="d-none mb-3">
-        <label for="dg-cr-replacement-kind" class="form-label">Действие с аналогом</label>
-        <select id="dg-cr-replacement-kind" class="form-select mb-2">
-          <option value="none">Убрать товар, аналога нет</option>
-          <option value="url">Ссылка на аналог</option>
-        </select>
+        <input type="hidden" id="dg-cr-replacement-kind" value="url" />
         <div class="dg-cr-replacement-url-wrap d-none">
           <label for="dg-cr-replacement-url" class="form-label">Ссылка на аналог (http / https)</label>
           <input type="url" id="dg-cr-replacement-url" class="form-control" placeholder="https://…" />

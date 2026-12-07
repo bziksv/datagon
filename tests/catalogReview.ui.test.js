@@ -89,11 +89,12 @@ test('decision UI auto-applies, confirms only explicit deactivation, and saves d
         assert.equal(writes.length, 1);
         assert.equal(writes[0].decision, 'keep');
         await page.locator('.dg-cr-decision').selectOption('discontinued');
+        await page.locator('#dg-cr-replacement-url').fill('https://dealmed.ru/analog.html');
         await page.getByRole('button', { name: 'Записать решение', exact: true }).click();
         await page.waitForFunction(() => !document.querySelector('.dg-cr-decision').disabled);
         assert.equal(writes.length, 2);
         assert.equal(writes[1].decision, 'discontinued');
-        assert.equal(writes[1].replacement_kind, 'none');
+        assert.equal(writes[1].replacement_kind, 'url');
         assert.equal(writes[1].confirm_stock, 0);
         assert.equal(await page.getByRole('button', { name: 'Выключить товар', exact: true }).count(), 0);
         await page.locator('.dg-cr-decision').selectOption('deactivate');

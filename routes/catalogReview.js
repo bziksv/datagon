@@ -3,7 +3,7 @@
 const express = require('express');
 const { openCmsDbConnection } = require('../lib/datagonCmsDb');
 const { deactivateProductInCms, activateProductInCms } = require('../lib/datagonCmsPriceWrite');
-const { setMyProductStickers, enrichRowsWithStickersAndMs } = require('../lib/datagonMyProductStickers');
+const { setMyProductStickers, enrichRowsWithStickersAndMs, ensureMyProductStickerColumns, ensureMyProductFieldLogTable } = require('../lib/datagonMyProductStickers');
 const { applySiteWarehouseStockBySiteId } = require('../lib/datagonMyProductOwnStockPriceGuard');
 const {
     getArchiveParentCategoryIndex,
@@ -12,6 +12,9 @@ const {
 } = require('../lib/datagonMatchArchiveCategories');
 
 const { CHECK_KEYS, CHECK_STATUSES, COMMENT_SCOPES, badRequest, validateDecision, parseChecks, canAccessReview, decisionWorkflow, siteAction } = require('../lib/catalogReviewValidation');
+const { invalidateMyProductsCaches } = require('../lib/datagonMyProductsCache');
+const { queueReviewStickerSync } = require('../lib/catalogReviewStickerSync');
+const { getCatalogReviewSyncMeta } = require('../lib/catalogReviewSyncRevision');
 const SALES_SPECIALTY = 'Менеджер по продажам';
 const CONTENT_SPECIALTY = 'Контент-Менеджер';
 const CONTENT_HEAD_SPECIALTY = 'Руководитель контент отдела';
@@ -267,7 +270,7 @@ module.exports = function catalogReviewRouter(db) {
         return map;
     }
 
-    async function writeReviewLogs(who, entries) {
+    async function writeReviewLogs(who, entries, writer = db) {
         const list = (entries || []).filter((entry) => {
             if (!entry || !entry.reviewId || !entry.field) return false;
             return clipLog(entry.oldValue) !== clipLog(entry.newValue);
@@ -275,7 +278,7 @@ module.exports = function catalogReviewRouter(db) {
         if (!list.length) return;
         const name = String((who && (who.full_name || who.username)) || '').trim() || null;
         for (const entry of list) {
-            await db.query(
+            await writer.query(
                 `INSERT INTO dg_catalog_review_log
                     (review_id, field, old_value, new_value, action, changed_by_user_id, changed_by_name)
                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -292,9 +295,9 @@ module.exports = function catalogReviewRouter(db) {
         }
     }
 
-    async function setReviewStickers(row, who, patch) {
-        const [products] = await db.query(
-            `SELECT sticker_discontinued, sticker_not_supplied FROM my_products WHERE id = ? AND site_id = ? LIMIT 1`,
+    async function setReviewStickers(row, who, patch, writer = db) {
+        const [products] = await writer.query(
+            `SELECT sticker_discontinued, sticker_not_supplied FROM my_products WHERE id = ? AND site_id = ? LIMIT 1 FOR UPDATE`,
             [row.my_product_id, row.my_site_id]
         );
         if (!products.length) throw new Error('Товар не найден для обновления наклеек');
@@ -306,7 +309,7 @@ module.exports = function catalogReviewRouter(db) {
             cms_product_id: row.cms_product_id,
             sku: row.sku,
         };
-        await setMyProductStickers(db, product, patch, {
+        await setMyProductStickers(writer, product, patch, {
             action: 'update',
             source: 'catalog-review',
             login: who.username,
@@ -316,22 +319,8 @@ module.exports = function catalogReviewRouter(db) {
 
     async function syncReviewStickers(row, who, patch) {
         await setReviewStickers(row, who, patch);
-        const [sites] = await db.query('SELECT * FROM my_sites WHERE id = ? LIMIT 1', [row.my_site_id]);
-        const site = sites[0];
-        if (site && String(site.cms_type || '').toLowerCase() === 'webasyst') {
-            const cmsPid = Number(row.cms_product_id);
-            if (cmsPid > 0) {
-                const { syncMyProductStickersToCms } = require('../lib/datagonMyProductStickersCmsSync');
-                const result = await syncMyProductStickersToCms(db, {
-                    siteId: row.my_site_id,
-                    cmsProductIds: [cmsPid],
-                    featuresOnly: true,
-                });
-                if (result && (result.success === false || result.sites_failed || result.errors?.length)) {
-                    throw new Error(result.errors?.map((error) => error.error || error.message || String(error)).join("; ") || "Ошибка синхронизации наклеек CMS");
-                }
-            }
-        }
+        invalidateMyProductsCaches();
+        await queueReviewStickerSync(db, row);
     }
 
     async function applyDecisionToSite(row, who, decision) {
@@ -922,36 +911,49 @@ module.exports = function catalogReviewRouter(db) {
                 if (workflow.status === 'with_content' && decision === row.decision && row.content_status) {
                     workflow.contentStatus = row.content_status;
                 }
-                // Reconcile before saving the decision; any CMS failure leaves the old
-                // decision available for an idempotent retry, even after partial writes.
-                const stickerDecision = decision === 'discontinued' || decision === 'not_supplied';
-                const clearsStickers = !stickerDecision && (decision === 'keep' || row.decision === 'discontinued' || row.decision === 'not_supplied');
-                if (clearsStickers) {
-                    await applyDecisionToSite(row, who, 'clear_stickers');
+                // Visibility is independent from stickers. Only these explicit actions
+                // may block on CMS; feature synchronization never blocks /decide.
+                if (action === 'activate' || action === 'deactivate') await applyDecisionToSite(row, who, action);
+                const applied = true; // local authoritative mapping, not remote completion
+                await ensureMyProductStickerColumns(db);
+                await ensureMyProductFieldLogTable(db);
+                const conn = await db.getConnection();
+                try {
+                    await conn.beginTransaction();
+                    await setReviewStickers(row, who, {
+                        sticker_discontinued: Number(decision === 'discontinued'),
+                        sticker_not_supplied: Number(decision === 'not_supplied'),
+                    }, conn);
+                    await conn.query(
+                        `UPDATE dg_catalog_review
+                            SET decision = ?, decision_note = ?, replacement_kind = ?, replacement_url = ?,
+                                status = ?, content_status = ?, decision_by = ?, decision_at = ?,
+                                applied_at = ?, applied_by = ?, updated_at = NOW()
+                          WHERE id = ?`,
+                        [decision || null, note || null, replacementKind, replacementUrl,
+                            workflow.status, workflow.contentStatus, decision ? who.id || null : null,
+                            decision ? new Date() : null, applied ? new Date() : null, applied ? who.id || null : null, row.id]
+                    );
+                    await writeReviewLogs(who, [
+                        { reviewId: row.id, field: 'decision', oldValue: DECISION_LABELS[row.decision] || row.decision, newValue: DECISION_LABELS[decision] || null },
+                        { reviewId: row.id, field: 'decision_note', oldValue: row.decision_note, newValue: note || null },
+                        { reviewId: row.id, field: 'replacement_kind', oldValue: row.replacement_kind, newValue: replacementKind },
+                        { reviewId: row.id, field: 'replacement_url', oldValue: row.replacement_url, newValue: replacementUrl },
+                        { reviewId: row.id, field: 'status', oldValue: ROW_STATUS_LABELS[row.status] || row.status, newValue: ROW_STATUS_LABELS[workflow.status] || workflow.status },
+                        { reviewId: row.id, field: 'content_status', oldValue: row.content_status, newValue: workflow.contentStatus },
+                    ], conn);
+                    await conn.commit();
+                } catch (error) {
+                    try { await conn.rollback(); } catch (rollbackError) { console.error('[catalog-review] rollback failed', rollbackError); }
+                    throw error;
+                } finally {
+                    conn.release();
+                    invalidateMyProductsCaches();
                 }
-                if (action) await applyDecisionToSite(row, who, action);
-                const applied = !!action || clearsStickers;
-                await db.query(
-                    `UPDATE dg_catalog_review
-                        SET decision = ?, decision_note = ?, replacement_kind = ?, replacement_url = ?,
-                            status = ?, content_status = ?, decision_by = ?, decision_at = ?,
-                            applied_at = ?, applied_by = ?, updated_at = NOW()
-                      WHERE id = ?`,
-                    [decision || null, note || null, replacementKind, replacementUrl,
-                        workflow.status, workflow.contentStatus, decision ? who.id || null : null,
-                        decision ? new Date() : null, applied ? new Date() : null, applied ? who.id || null : null, row.id]
-                );
-                await writeReviewLogs(who, [
-                    { reviewId: row.id, field: 'decision', oldValue: DECISION_LABELS[row.decision] || row.decision, newValue: DECISION_LABELS[decision] || null },
-                    { reviewId: row.id, field: 'decision_note', oldValue: row.decision_note, newValue: note || null },
-                    { reviewId: row.id, field: 'replacement_kind', oldValue: row.replacement_kind, newValue: replacementKind },
-                    { reviewId: row.id, field: 'replacement_url', oldValue: row.replacement_url, newValue: replacementUrl },
-                    { reviewId: row.id, field: 'status', oldValue: ROW_STATUS_LABELS[row.status] || row.status, newValue: ROW_STATUS_LABELS[workflow.status] || workflow.status },
-                    { reviewId: row.id, field: 'content_status', oldValue: row.content_status, newValue: workflow.contentStatus },
-                ]);
+                queueReviewStickerSync(db, row);
                 updated += 1;
             }
-            return res.json({ success: true, updated, skipped: skipped.length, skip_reasons: skipped.slice(0, 20) });
+            return res.json({ success: true, sync_script: getCatalogReviewSyncMeta(), updated, skipped: skipped.length, skip_reasons: skipped.slice(0, 20) });
         } catch (e) {
             return res.status(e.status || 500).json({ error: e.message });
         }

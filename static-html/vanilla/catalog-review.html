@@ -1281,11 +1281,7 @@
     <div class="card-body">
       <p id="dg-cr-overlay-text" class="mb-2"></p>
       <div id="dg-cr-overlay-replacement" class="d-none mb-3">
-        <label for="dg-cr-replacement-kind" class="form-label">Действие с аналогом</label>
-        <select id="dg-cr-replacement-kind" class="form-select mb-2">
-          <option value="none">Убрать товар, аналога нет</option>
-          <option value="url">Ссылка на аналог</option>
-        </select>
+        <input type="hidden" id="dg-cr-replacement-kind" value="url" />
         <div class="dg-cr-replacement-url-wrap d-none">
           <label for="dg-cr-replacement-url" class="form-label">Ссылка на аналог (http / https)</label>
           <input type="url" id="dg-cr-replacement-url" class="form-control" placeholder="https://…" />
@@ -1569,7 +1565,7 @@
     note.classList.toggle("d-none", !opts.note);
     note.value = opts.noteValue || "";
     document.getElementById("dg-cr-overlay-replacement").classList.toggle("d-none", !opts.replacement);
-    document.getElementById("dg-cr-replacement-kind").value = opts.replacementKind || "none";
+    document.getElementById("dg-cr-replacement-kind").value = "url";
     document.getElementById("dg-cr-replacement-url").value = opts.replacementUrl || "";
     syncReplacementInput();
     document.getElementById("dg-cr-overlay-error").textContent = "";
@@ -1582,7 +1578,7 @@
     box.style.display = "flex";
     box.setAttribute("aria-hidden", "false");
     overlayFocus = document.activeElement;
-    document.getElementById(opts.replacement ? "dg-cr-replacement-kind" : opts.note ? "dg-cr-overlay-note" : "dg-cr-overlay-cancel").focus();
+    document.getElementById(opts.replacement ? "dg-cr-replacement-url" : opts.note ? "dg-cr-overlay-note" : "dg-cr-overlay-cancel").focus();
   }
   function closeOverlay(cancelled) {
     if (cancelled && document.getElementById("dg-cr-overlay-ok").disabled) return;
@@ -1832,10 +1828,10 @@
     var isReplacement = decision === "discontinued";
     openOverlay({
       title: isReplacement ? "Снят / аналог" : "Требует дополнительной проверки",
-      text: isReplacement ? "Укажите, есть ли аналог. Ранее записанный комментарий останется в истории решения." : "Опишите, что нужно проверить. Комментарий будет добавлен в историю проверки.",
+      text: isReplacement ? "Укажите ссылку на аналог. Ранее записанный комментарий останется в истории решения." : "Опишите, что нужно проверить. Комментарий будет добавлен в историю проверки.",
       okText: "Записать решение",
       replacement: isReplacement,
-      replacementKind: draft.kind || row.replacement_kind || "none",
+      replacementKind: "url",
       replacementUrl: draft.url == null ? row.replacement_url || "" : draft.url,
       note: !isReplacement,
       noteValue: draft.note || "",
@@ -2129,7 +2125,7 @@
       if (row.decision === "discontinued") {
         var replacement = document.createElement("div");
         replacement.className = "small mt-1";
-        replacement.textContent = row.replacement_kind === "url" ? "Ссылка на аналог" : row.replacement_kind === "none" ? "Убрать товар, аналога нет" : "Аналог: старое решение";
+        replacement.textContent = row.replacement_kind === "url" ? "Ссылка на аналог" : row.replacement_kind === "none" ? "Ссылка на аналог не указана" : "Аналог: старое решение";
         if (row.replacement_kind === "url" && validHttpUrl(row.replacement_url)) {
           var replacementLink = document.createElement("a");
           replacementLink.href = row.replacement_url;

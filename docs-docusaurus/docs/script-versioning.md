@@ -205,3 +205,7 @@ description: Обязательные ревизии при изменении �
 ## Cursor (для разработчиков)
 
 Правило агента: `.cursor/rules/datagon-script-version-revision.mdc` (always apply).
+
+## Catalog review stickers
+
+`lib/catalogReviewSyncRevision.js`: v1.0.0 / rev.1 (07-12-2026). Каждое решение авторитетно задаёт две галки; локальная транзакция включает решение/галки/журналы. Общие list/gap/stats кэши сбрасываются после записи. CMS features-only переносится в последовательную по товару внутрипроцессную очередь, читающую текущую БД. `POST /api/catalog-review/decide` возвращает `sync_script`; долговечного снапшота у операции нет.

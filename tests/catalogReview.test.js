@@ -19,6 +19,7 @@ function fixture(overrides = {}, failures = {}) {
         if (sql.includes('SELECT r.id, r.lane')) return [[]];
         if (sql.includes('SELECT r.*')) return [[{ ...row }]];
         if (sql.includes('SELECT sticker_discontinued, sticker_not_supplied')) return [failures.missingProduct ? [] : [{ ...product }]];
+        if (sql.includes('INSERT INTO dg_catalog_review_log') && failures.audit) { failures.audit--; throw new Error('audit write failed'); }
         if (sql.includes('SET decision =')) {
             if (failures.review) { failures.review -= 1; throw new Error('review write failed'); }
             row.decision = params[0];
@@ -33,18 +34,47 @@ function fixture(overrides = {}, failures = {}) {
         if (sql.includes('SELECT checks_json')) return [[{ checks_json: row.checks_json }]];
         return [{ affectedRows: 1 }];
     } };
+    db.getConnection = async () => {
+        let saved;
+        return {
+            query: db.query.bind(db),
+            async beginTransaction() { saved = { row: { ...row }, product: { ...product } }; },
+            async commit() {},
+            async rollback() { Object.assign(row, saved.row); Object.assign(product, saved.product); },
+            release() {},
+        };
+    };
     const cmsEffects = [];
+    const cache = require('../lib/datagonMyProductsCache');
+    let invalidations = 0;
+    const backgroundErrors = [];
+    const pending = [];
+
     const deps = {
         express: require('express'),
+        '../lib/catalogReviewSyncRevision': require('../lib/catalogReviewSyncRevision'),
+        '../lib/datagonMyProductsCache': { invalidateMyProductsCaches() { invalidations++; cache.invalidateMyProductsCaches(); } },
+        '../lib/catalogReviewStickerSync': { queueReviewStickerSync(_db, current) {
+            const task = require('../lib/catalogReviewStickerSync').queueReviewStickerSync(db, current, {
+                log: message => backgroundErrors.push(message),
+                run: async () => {
+                    if (row.test_cms_type !== 'webasyst' || !Number(row.cms_product_id)) return;
+                    if (failures.syncRun) return failures.syncRun(product);
+                    return deps['../lib/datagonMyProductStickersCmsSync'].syncMyProductStickersToCms(db, { featuresOnly: true });
+                },
+            });
+            pending.push(task.catch(() => {}));
+            return task;
+        } },
         '../lib/catalogReviewValidation': helpers,
         '../lib/datagonCmsDb': { openCmsDbConnection: async () => { cmsEffects.push('open'); return { end: async () => {} }; } },
         '../lib/datagonCmsPriceWrite': { deactivateProductInCms: async () => cmsEffects.push('deactivate'), activateProductInCms: async () => cmsEffects.push('activate') },
-        '../lib/datagonMyProductStickers': { setMyProductStickers: async (_db, current, patch, meta) => {
+        '../lib/datagonMyProductStickers': { ensureMyProductStickerColumns: async () => {}, ensureMyProductFieldLogTable: async () => {}, setMyProductStickers: async (_db, current, patch, meta) => {
             stickerCalls.push({ product: { ...current }, patch: { ...patch }, meta: { ...meta } });
             if (failures.stickers) { failures.stickers -= 1; throw new Error('sticker write failed'); }
             Object.assign(product, patch);
         }, enrichRowsWithStickersAndMs: async (_db, products) => { for (const product of products) product.sticker_ms_stock = row.test_stock || 0; } },
-        '../lib/datagonMyProductStickersCmsSync': { syncMyProductStickersToCms: async (_db, options) => { assert.equal(options.featuresOnly, true); cmsEffects.push('cms-stickers'); if (failures.cms) { failures.cms -= 1; return { success: true, errors: [{ error: 'CMS failed' }] }; } return { success: true, errors: [] }; } },
+        '../lib/datagonMyProductStickersCmsSync': { syncMyProductStickersToCms: async (_db, options) => { assert.equal(options.featuresOnly, true); cmsEffects.push('cms-stickers'); if (failures.cms) { failures.cms -= 1; throw new Error('CMS failed'); } return { success: true, errors: [] }; } },
         '../lib/datagonMyProductOwnStockPriceGuard': { applySiteWarehouseStockBySiteId: async () => {} },
         '../lib/datagonMatchArchiveCategories': {},
     };
@@ -56,9 +86,10 @@ function fixture(overrides = {}, failures = {}) {
         assert.ok(layer, route);
         const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
         await layer.route.stack[0].handle({ body, params: { id: '1' }, query: method === 'get' ? body : {}, datagonActor: actor }, res);
+        if (!failures.syncRun) await Promise.all(pending);
         return res;
     }
-    return { invoke, queries, comments, cmsEffects, stickerCalls, product, row };
+    return { invoke, queries, comments, cmsEffects, stickerCalls, product, row, backgroundErrors, pending, get invalidations() { return invalidations; } };
 }
 
 test('validates legacy, none and URL discontinued variants', () => {
@@ -108,7 +139,7 @@ for (const decision of ['', 'keep', 'keep_as_is', 'discontinued', 'not_supplied'
     });
 }
 
-for (const previous of [null, 'keep', 'discontinued', 'not_supplied']) {
+for (const previous of [null, 'keep', 'keep_as_is', 'discontinued', 'not_supplied']) {
     for (const decision of ['', 'keep', 'keep_as_is', 'deactivate', 'add_site', 'do_not_add', 'needs_review', 'discontinued', 'not_supplied']) {
         test('local stickers transition ' + previous + ' -> ' + (decision || 'clear') + ' with automatic CMS sync', async () => {
             const f = fixture({ decision: previous, sticker_discontinued: 1, sticker_not_supplied: 1, cms_product_id: '42', source_id: 'source', sku: 'SKU', test_cms_type: 'webasyst' });
@@ -116,7 +147,7 @@ for (const previous of [null, 'keep', 'discontinued', 'not_supplied']) {
             assert.equal(res.statusCode, 200);
             assert.equal(res.body.updated, 1);
             const nextIsSticker = ['discontinued', 'not_supplied'].includes(decision);
-            const changesStickers = nextIsSticker || decision === 'keep' || ['discontinued', 'not_supplied'].includes(previous);
+            const changesStickers = true;
             assert.equal(f.stickerCalls.length, changesStickers ? 1 : 0);
             assert.equal(f.product.sticker_discontinued, changesStickers ? Number(decision === 'discontinued') : 1);
             assert.equal(f.product.sticker_not_supplied, changesStickers ? Number(decision === 'not_supplied') : 1);
@@ -131,7 +162,7 @@ for (const previous of [null, 'keep', 'discontinued', 'not_supplied']) {
                 assert.equal(call.product.sticker_not_supplied, 1);
                 assert.deepEqual(call.meta, { action: 'update', source: 'catalog-review', login: 'sales', name: 'sales' });
             }
-            assert.deepEqual(f.cmsEffects, [...(changesStickers ? ['cms-stickers'] : []), ...(['keep', 'deactivate'].includes(decision) ? ['open', decision === 'keep' ? 'activate' : 'deactivate'] : [])]);
+            assert.deepEqual(f.cmsEffects, [...(['keep', 'deactivate'].includes(decision) ? ['open', decision === 'keep' ? 'activate' : 'deactivate'] : []), 'cms-stickers']);
         });
     }
 }
@@ -168,7 +199,7 @@ test('review failure after sticker update remains retryable including a changed 
     assert.equal(failed.statusCode, 500);
     assert.match(failed.body.error, /review write failed/);
     assert.equal(f.row.decision, 'not_supplied');
-    assert.equal(f.product.sticker_not_supplied, 0);
+    assert.equal(f.product.sticker_not_supplied, 1);
     assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'not_supplied' })).body.updated, 1);
     assert.equal(f.product.sticker_not_supplied, 1);
     assert.deepEqual(f.cmsEffects, []);
@@ -375,11 +406,12 @@ test('content status UI exposes two options and normalizes legacy working to uns
     assert.match(source, /personSelect\(people.content, row.content_user_id, row, "content"\)/);
 });
 
-test('automatic CMS failure is not saved as success and can be retried', async () => {
+test('background CMS failure preserves committed decision and can be retried', async () => {
     const f = fixture({ decision: null, cms_product_id: '42', test_cms_type: 'webasyst' }, { cms: 1 });
     const body = { ids: [1], decision: 'not_supplied' };
-    assert.equal((await f.invoke('post', '/decide', body)).statusCode, 500);
-    assert.equal(f.row.decision, null);
+    assert.equal((await f.invoke('post', '/decide', body)).statusCode, 200);
+    assert.equal(f.row.decision, 'not_supplied');
+    assert.equal(f.backgroundErrors.length, 1);
     assert.equal((await f.invoke('post', '/decide', body)).body.updated, 1);
     assert.equal(f.stickerCalls.length, 2);
     assert.equal(f.row.decision, 'not_supplied');
@@ -418,8 +450,9 @@ for (const replacement_kind of ['none', 'url']) {
         const f = fixture({ decision: null, cms_product_id: '42', test_cms_type: 'webasyst', test_stock: 5 }, { cms: 1 });
         const body = { ids: [1], decision: 'discontinued', replacement_kind,
             ...(replacement_kind === 'url' ? { replacement_url: 'https://example.com/analog' } : {}) };
-        assert.equal((await f.invoke('post', '/decide', body)).statusCode, 500);
-        assert.equal(f.row.decision, null);
+        assert.equal((await f.invoke('post', '/decide', body)).statusCode, 200);
+        assert.equal(f.row.decision, 'discontinued');
+        assert.equal(f.backgroundErrors.length, 1);
         assert.equal(f.product.sticker_discontinued, 1);
         assert.equal((await f.invoke('post', '/decide', body)).body.updated, 1);
         assert.equal(f.row.decision, 'discontinued');
@@ -427,3 +460,77 @@ for (const replacement_kind of ['none', 'url']) {
         assert.deepEqual(f.cmsEffects, ['cms-stickers', 'cms-stickers']);
     });
 }
+
+
+test('committed decision clears shared list/gap/stats caches without awaiting CMS', async () => {
+    const cache = require('../lib/datagonMyProductsCache');
+    for (const key of ['myProductsResponseCache', 'myProductsGapSetCache', 'myProductsStatsCache']) cache[key].set('old', { stale: true });
+    let release;
+    const blocked = new Promise(resolve => { release = resolve; });
+    const f = fixture({ decision: 'keep_as_is', sticker_not_supplied: 1, cms_product_id: '42', test_cms_type: 'webasyst' }, { syncRun: () => blocked });
+    const response = await f.invoke('post', '/decide', { ids: [1], decision: 'keep_as_is' });
+    assert.equal(response.body.updated, 1);
+    assert.equal(f.product.sticker_not_supplied, 0);
+    assert.ok(f.invalidations > 0);
+    for (const key of ['myProductsResponseCache', 'myProductsGapSetCache', 'myProductsStatsCache']) assert.equal(cache[key].size, 0);
+    release();
+    await Promise.all(f.pending);
+});
+
+test('rapid changes serialize remote writes and final run reads latest committed flags', async () => {
+    let release;
+    let started;
+    const entered = new Promise(resolve => { started = resolve; });
+    const blocked = new Promise(resolve => { release = resolve; });
+    const snapshots = [];
+    let active = 0;
+    const f = fixture({ decision: null, cms_product_id: '42', test_cms_type: 'webasyst' }, { syncRun: async product => {
+        assert.equal(active++, 0);
+        const snapshot = { ...product };
+        if (!snapshots.length) { started(); await blocked; }
+        snapshots.push(snapshot);
+        active--;
+    } });
+    await f.invoke('post', '/decide', { ids: [1], decision: 'not_supplied' });
+    await entered;
+    await f.invoke('post', '/decide', { ids: [1], decision: 'keep_as_is' });
+    assert.equal(f.row.decision, 'keep_as_is');
+    assert.equal(f.product.sticker_not_supplied, 0);
+    release();
+    await Promise.all(f.pending);
+    assert.equal(snapshots.length, 2);
+    assert.equal(snapshots[0].sticker_not_supplied, 1);
+    assert.equal(snapshots[1].sticker_not_supplied, 0);
+});
+
+
+test('audit failure rolls back local decision and both flags and schedules no CMS work', async () => {
+    const f = fixture({ decision: 'not_supplied', sticker_not_supplied: 1, cms_product_id: '42', test_cms_type: 'webasyst' }, { audit: 1 });
+    assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'keep_as_is' })).statusCode, 500);
+    assert.equal(f.row.decision, 'not_supplied');
+    assert.equal(f.product.sticker_not_supplied, 1);
+    assert.equal(f.pending.length, 0);
+    assert.ok(f.invalidations > 0);
+    assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'keep_as_is' })).body.updated, 1);
+    assert.equal(f.product.sticker_not_supplied, 0);
+});
+
+test('background production runner reloads CMS identity and uses featuresOnly without changing flags', async () => {
+    const calls = [];
+    const source = fs.readFileSync(path.join(__dirname, '../lib/catalogReviewStickerSync.js'), 'utf8');
+    const context = { module: { exports: {} }, Map, Promise, setImmediate, console,
+        require(name) { assert.equal(name, './datagonMyProductStickersCmsSync'); return {
+            async syncMyProductStickersToCms(_db, options) { calls.push(options); return { success: true, errors: [] }; }
+        }; }
+    };
+    vm.runInNewContext(source, context);
+    const db = { async query(sql, params) {
+        assert.deepEqual(Array.from(params), sql.includes('my_products') ? [2, 2] : [2]);
+        if (sql.includes('my_products')) return [[{ cms_product_id: '99' }]];
+        return [[{ cms_type: 'webasyst' }]];
+    } };
+    await context.module.exports.queueReviewStickerSync(db, { my_site_id: 2, my_product_id: 2, cms_product_id: 'stale-42' });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].featuresOnly, true);
+    assert.deepEqual(Array.from(calls[0].cmsProductIds), [99]);
+});
