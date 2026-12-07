@@ -46,8 +46,8 @@ test('content handoff UI keeps drafts isolated, persists filters, and resets pre
         await page.reload();
         await page.waitForSelector('#dg-cr-tbody tr');
         assert.equal(await page.locator('#dg-cr-content-status-list input[value="done"]').isChecked(), true);
-        await page.locator('#dg-cr-unreviewed').click();
-        await page.waitForFunction(() => location.search.includes('decision=none') && !location.search.includes('content_status') && !location.search.includes('content_manager'));
+        await page.locator('#dg-cr-reset').click();
+        await page.waitForFunction(() => !location.search.includes('decision=') && !location.search.includes('content_status') && !location.search.includes('content_manager'));
         assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('filters')).contentStatuses), []);
         assert.deepEqual(errors, []);
     } finally {

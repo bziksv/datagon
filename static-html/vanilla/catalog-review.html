@@ -1177,7 +1177,6 @@
           </div>
         </div>
         <div class="col-12 col-md-4 d-flex flex-wrap gap-2">
-          <button type="button" class="btn btn-outline-primary" id="dg-cr-unreviewed" data-dg-notify-start="Показываем мои непроверенные товары…">Мои непроверенные</button>
           <button type="button" class="btn btn-primary" id="dg-cr-apply" data-dg-notify-start="Применяем фильтр очереди…">Применить</button>
           <button type="button" class="btn btn-outline-secondary" id="dg-cr-reset" data-dg-notify-start="Сбрасываем все фильтры…">По умолчанию</button>
           <button type="button" class="btn btn-outline-primary" id="dg-cr-intake-open" data-dg-notify-start="Открываем категории архива…">Взять из архива</button>
@@ -2842,27 +2841,6 @@
   document.getElementById("dg-cr-decision-q").addEventListener("keydown", function (ev) {
     if (ev.key === "Enter") { ev.preventDefault(); document.getElementById("dg-cr-apply").click(); }
     if (ev.key === "Escape") { this.value = ""; filterDecisionOptions(); }
-  });
-  document.getElementById("dg-cr-unreviewed").addEventListener("click", function () {
-    document.getElementById("dg-cr-mine").value = "mine";
-    document.getElementById("dg-cr-search").value = "";
-    document.getElementById("dg-cr-site").value = "all";
-    document.getElementById("dg-cr-decision-q").value = "";
-    state.contentManagerIds = [];
-    state.contentManagerNone = false;
-    document.getElementById("dg-cr-content-manager-q").value = "";
-    buildContentManagerFilter();
-    state.contentStatuses = [];
-    document.getElementById("dg-cr-content-status-q").value = "";
-    buildContentFilter([]);
-    state.managerIds = [];
-    state.managerNone = false;
-    state.categoryIds = [];
-    document.querySelectorAll("#dg-cr-manager-list input:checked, #dg-cr-queue-cat-list input:checked").forEach(function (cb) { cb.checked = false; });
-    buildDecisionFilter(["none"]);
-    paintCategoryButton();
-    paintManagerButton();
-    document.getElementById("dg-cr-apply").click();
   });
   document.getElementById("dg-cr-reset").addEventListener("click", function () {
     document.getElementById("dg-cr-mine").value = "all";
