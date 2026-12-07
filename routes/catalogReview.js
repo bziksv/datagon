@@ -292,8 +292,14 @@ module.exports = function catalogReviewRouter(db) {
         }
     }
 
-    async function syncReviewStickers(row, who, patch) {
+    async function setReviewStickers(row, who, patch) {
+        const [products] = await db.query(
+            `SELECT sticker_discontinued, sticker_not_supplied FROM my_products WHERE id = ? AND site_id = ? LIMIT 1`,
+            [row.my_product_id, row.my_site_id]
+        );
+        if (!products.length) throw new Error('Товар не найден для обновления наклеек');
         const product = {
+            ...products[0],
             id: row.my_product_id,
             site_id: row.my_site_id,
             source_id: row.source_id,
@@ -306,17 +312,24 @@ module.exports = function catalogReviewRouter(db) {
             login: who.username,
             name: who.full_name || who.username,
         });
+    }
+
+    async function syncReviewStickers(row, who, patch) {
+        await setReviewStickers(row, who, patch);
         const [sites] = await db.query('SELECT * FROM my_sites WHERE id = ? LIMIT 1', [row.my_site_id]);
         const site = sites[0];
         if (site && String(site.cms_type || '').toLowerCase() === 'webasyst') {
             const cmsPid = Number(row.cms_product_id);
             if (cmsPid > 0) {
                 const { syncMyProductStickersToCms } = require('../lib/datagonMyProductStickersCmsSync');
-                await syncMyProductStickersToCms(db, {
+                const result = await syncMyProductStickersToCms(db, {
                     siteId: row.my_site_id,
                     cmsProductIds: [cmsPid],
                     featuresOnly: true,
                 });
+                if (result && (result.success === false || result.sites_failed || result.errors?.length)) {
+                    throw new Error(result.errors?.map((error) => error.error || error.message || String(error)).join("; ") || "Ошибка синхронизации наклеек CMS");
+                }
             }
         }
     }
@@ -888,7 +901,12 @@ module.exports = function catalogReviewRouter(db) {
             const { decision, note, replacementKind, replacementUrl } = validateDecision(body);
             await ensureSchema();
             const who = actor(req);
-            const rows = await loadReviewRows(ids);
+            const action = siteAction(decision, replacementKind);
+            const rows = action === 'deactivate' ? await attachStock(await loadReviewRows(ids)) : await loadReviewRows(ids);
+            const stockHits = rows.filter((row) => canDecide(row, who) && Number(row.stock_qty_live) > 0);
+            if (action === 'deactivate' && stockHits.length && body.confirm_stock !== true && String(body.confirm_stock) !== '1') {
+                return res.status(409).json({ error: `На складе есть остаток у ${stockHits.length} товаров. Подтвердите выключение.`, code: 'STOCK_CONFIRM', count: stockHits.length });
+            }
             let updated = 0;
             const skipped = [];
             for (const row of rows) {
@@ -901,20 +919,27 @@ module.exports = function catalogReviewRouter(db) {
                 const workflow = decision ? decisionWorkflow(decision) : {
                     status: reviewStatusForOwners(row.sales_user_id, row.content_user_id), contentStatus: null,
                 };
-                if (workflow.status === 'with_content' && decision === row.decision && row.status === 'with_content') {
-                    workflow.status = row.status;
+                if (workflow.status === 'with_content' && decision === row.decision && row.content_status) {
                     workflow.contentStatus = row.content_status;
                 }
-                // Datagon-only save. Even clearing/changing a previously applied decision never undoes CMS implicitly.
+                // Reconcile before saving the decision; any CMS failure leaves the old
+                // decision available for an idempotent retry, even after partial writes.
+                const stickerDecision = decision === 'discontinued' || decision === 'not_supplied';
+                const clearsStickers = !stickerDecision && (decision === 'keep' || row.decision === 'discontinued' || row.decision === 'not_supplied');
+                if (clearsStickers) {
+                    await applyDecisionToSite(row, who, 'clear_stickers');
+                }
+                if (action) await applyDecisionToSite(row, who, action);
+                const applied = !!action || clearsStickers;
                 await db.query(
                     `UPDATE dg_catalog_review
                         SET decision = ?, decision_note = ?, replacement_kind = ?, replacement_url = ?,
                             status = ?, content_status = ?, decision_by = ?, decision_at = ?,
-                            applied_at = NULL, applied_by = NULL, updated_at = NOW()
+                            applied_at = ?, applied_by = ?, updated_at = NOW()
                       WHERE id = ?`,
                     [decision || null, note || null, replacementKind, replacementUrl,
                         workflow.status, workflow.contentStatus, decision ? who.id || null : null,
-                        decision ? new Date() : null, row.id]
+                        decision ? new Date() : null, applied ? new Date() : null, applied ? who.id || null : null, row.id]
                 );
                 await writeReviewLogs(who, [
                     { reviewId: row.id, field: 'decision', oldValue: DECISION_LABELS[row.decision] || row.decision, newValue: DECISION_LABELS[decision] || null },
@@ -1061,26 +1086,10 @@ module.exports = function catalogReviewRouter(db) {
                     await applyDecisionToSite(row, who, action);
                     await db.query(
                         `UPDATE dg_catalog_review
-                            SET status = 'done', content_status = 'done', applied_at = NOW(), applied_by = ?, stock_qty = ?, updated_at = NOW()
+                            SET applied_at = NOW(), applied_by = ?, stock_qty = ?, updated_at = NOW()
                           WHERE id = ?`,
                         [who.id || null, row.stock_qty_live, row.id]
                     );
-                    await writeReviewLogs(who, [
-                        {
-                            reviewId: row.id,
-                            field: 'status',
-                            oldValue: ROW_STATUS_LABELS[row.status] || row.status,
-                            newValue: ROW_STATUS_LABELS.done,
-                            action: 'apply',
-                        },
-                        {
-                            reviewId: row.id,
-                            field: 'content_status',
-                            oldValue: CONTENT_STATUS_LABELS[row.content_status] || row.content_status,
-                            newValue: CONTENT_STATUS_LABELS.done,
-                            action: 'apply',
-                        },
-                    ]);
                     applied += 1;
                 } catch (err) {
                     if (errors.length < 20) {

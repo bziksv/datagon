@@ -6,8 +6,10 @@ const vm = require('node:vm');
 const path = require('node:path');
 const helpers = require('../lib/catalogReviewValidation');
 
-function fixture(overrides = {}) {
+function fixture(overrides = {}, failures = {}) {
     const row = { id: 1, lane: 'out', my_product_id: 2, my_site_id: 2, sales_user_id: 10, content_user_id: 20, status: 'done', decision: 'keep', checks_json: null, ...overrides };
+    const product = { sticker_discontinued: 0, sticker_not_supplied: 0, sticker_no_ru: 1, sticker_sale: 1, ...overrides };
+    const stickerCalls = [];
     const queries = [];
     const comments = [];
     const db = { async query(sql, params = []) {
@@ -16,7 +18,12 @@ function fixture(overrides = {}) {
         if (sql.includes('SELECT COUNT(*) AS total')) return [[{ total: 0 }]];
         if (sql.includes('SELECT r.id, r.lane')) return [[]];
         if (sql.includes('SELECT r.*')) return [[{ ...row }]];
-        if (sql.includes('SELECT * FROM my_sites')) return [[{ id: 2, cms_type: 'other' }]];
+        if (sql.includes('SELECT sticker_discontinued, sticker_not_supplied')) return [failures.missingProduct ? [] : [{ ...product }]];
+        if (sql.includes('SET decision =')) {
+            if (failures.review) { failures.review -= 1; throw new Error('review write failed'); }
+            row.decision = params[0];
+        }
+        if (sql.includes('SELECT * FROM my_sites')) return [[{ id: 2, cms_type: row.test_cms_type || 'other' }]];
         if (sql.includes('INSERT INTO dg_catalog_review_comment')) {
             comments.push({ id: comments.length + 1, body: params[1], scope: params[2], created_by_name: params[4], created_at: '2026-12-07 12:00:00' });
             return [{ insertId: comments.length }];
@@ -32,7 +39,12 @@ function fixture(overrides = {}) {
         '../lib/catalogReviewValidation': helpers,
         '../lib/datagonCmsDb': { openCmsDbConnection: async () => { cmsEffects.push('open'); return { end: async () => {} }; } },
         '../lib/datagonCmsPriceWrite': { deactivateProductInCms: async () => cmsEffects.push('deactivate'), activateProductInCms: async () => cmsEffects.push('activate') },
-        '../lib/datagonMyProductStickers': { setMyProductStickers: async () => cmsEffects.push('stickers'), enrichRowsWithStickersAndMs: async (_db, products) => { for (const product of products) product.sticker_ms_stock = row.test_stock || 0; } },
+        '../lib/datagonMyProductStickers': { setMyProductStickers: async (_db, current, patch, meta) => {
+            stickerCalls.push({ product: { ...current }, patch: { ...patch }, meta: { ...meta } });
+            if (failures.stickers) { failures.stickers -= 1; throw new Error('sticker write failed'); }
+            Object.assign(product, patch);
+        }, enrichRowsWithStickersAndMs: async (_db, products) => { for (const product of products) product.sticker_ms_stock = row.test_stock || 0; } },
+        '../lib/datagonMyProductStickersCmsSync': { syncMyProductStickersToCms: async (_db, options) => { assert.equal(options.featuresOnly, true); cmsEffects.push('cms-stickers'); if (failures.cms) { failures.cms -= 1; return { success: true, errors: [{ error: 'CMS failed' }] }; } return { success: true, errors: [] }; } },
         '../lib/datagonMyProductOwnStockPriceGuard': { applySiteWarehouseStockBySiteId: async () => {} },
         '../lib/datagonMatchArchiveCategories': {},
     };
@@ -46,7 +58,7 @@ function fixture(overrides = {}) {
         await layer.route.stack[0].handle({ body, params: { id: '1' }, query: method === 'get' ? body : {}, datagonActor: actor }, res);
         return res;
     }
-    return { invoke, queries, comments, cmsEffects };
+    return { invoke, queries, comments, cmsEffects, stickerCalls, product, row };
 }
 
 test('validates legacy, none and URL discontinued variants', () => {
@@ -67,7 +79,7 @@ test('needs_review requires note and stays with sales', () => {
 test('site action is allowlisted, workflow-only decisions never default to deactivate', () => {
     for (const decision of ['add_site', 'do_not_add', 'keep_as_is', 'needs_review', '', 'unknown']) assert.equal(helpers.siteAction(decision), null);
     assert.equal(helpers.siteAction('keep'), 'activate');
-    assert.equal(helpers.siteAction('discontinued', 'none'), 'deactivate');
+    assert.equal(helpers.siteAction('discontinued', 'none'), 'discontinued');
     assert.equal(helpers.siteAction('discontinued', 'url'), 'discontinued');
 });
 
@@ -86,20 +98,115 @@ test('row ACL allows assigned staff/head/admin, rejects unassigned anonymous', (
 });
 
 for (const decision of ['', 'keep', 'keep_as_is', 'discontinued', 'not_supplied', 'deactivate', 'add_site', 'do_not_add', 'needs_review']) {
-    test('decide stores ' + (decision || 'clear') + ' without CMS calls', async () => {
+    test('decide stores ' + (decision || 'clear') + ' with automatic CMS mapping', async () => {
         const f = fixture({ decision: 'deactivate', status: 'done' });
         const res = await f.invoke('post', '/decide', { ids: [1], decision, note: 'Review note' });
         assert.equal(res.statusCode, 200);
         assert.equal(res.body.updated, 1);
-        assert.deepEqual(f.cmsEffects, []);
-        assert.equal(f.queries.some((q) => q.sql.includes('UPDATE my_products')), false);
-        assert.equal(f.queries.some((q) => q.sql.includes('applied_at = NULL')), true);
+        assert.deepEqual(f.cmsEffects, ['keep', 'deactivate'].includes(decision) ? ['open', decision === 'keep' ? 'activate' : 'deactivate'] : []);
+        assert.equal(f.queries.some((q) => q.sql.includes('applied_at = ?')), true);
     });
 }
 
+for (const previous of [null, 'keep', 'discontinued', 'not_supplied']) {
+    for (const decision of ['', 'keep', 'keep_as_is', 'deactivate', 'add_site', 'do_not_add', 'needs_review', 'discontinued', 'not_supplied']) {
+        test('local stickers transition ' + previous + ' -> ' + (decision || 'clear') + ' with automatic CMS sync', async () => {
+            const f = fixture({ decision: previous, sticker_discontinued: 1, sticker_not_supplied: 1, cms_product_id: '42', source_id: 'source', sku: 'SKU', test_cms_type: 'webasyst' });
+            const res = await f.invoke('post', '/decide', { ids: [1], decision, note: 'Review note' });
+            assert.equal(res.statusCode, 200);
+            assert.equal(res.body.updated, 1);
+            const nextIsSticker = ['discontinued', 'not_supplied'].includes(decision);
+            const changesStickers = nextIsSticker || decision === 'keep' || ['discontinued', 'not_supplied'].includes(previous);
+            assert.equal(f.stickerCalls.length, changesStickers ? 1 : 0);
+            assert.equal(f.product.sticker_discontinued, changesStickers ? Number(decision === 'discontinued') : 1);
+            assert.equal(f.product.sticker_not_supplied, changesStickers ? Number(decision === 'not_supplied') : 1);
+            assert.equal(f.product.sticker_no_ru, 1);
+            assert.equal(f.product.sticker_sale, 1);
+            if (changesStickers) {
+                const call = f.stickerCalls[0];
+                assert.deepEqual(call.patch, { sticker_discontinued: Number(decision === 'discontinued'), sticker_not_supplied: Number(decision === 'not_supplied') });
+                assert.equal(call.product.id, 2);
+                assert.equal(call.product.site_id, 2);
+                assert.equal(call.product.sticker_discontinued, 1);
+                assert.equal(call.product.sticker_not_supplied, 1);
+                assert.deepEqual(call.meta, { action: 'update', source: 'catalog-review', login: 'sales', name: 'sales' });
+            }
+            assert.deepEqual(f.cmsEffects, [...(changesStickers ? ['cms-stickers'] : []), ...(['keep', 'deactivate'].includes(decision) ? ['open', decision === 'keep' ? 'activate' : 'deactivate'] : [])]);
+        });
+    }
+}
+
+for (const decision of ['discontinued', 'not_supplied']) {
+    for (const replacement_kind of decision === 'discontinued' ? ['none', 'url'] : [undefined]) {
+        test('sets local sticker on first selection: ' + decision + '/' + replacement_kind, async () => {
+            const f = fixture({ decision: null });
+            const res = await f.invoke('post', '/decide', { ids: [1], decision, replacement_kind, ...(replacement_kind === 'url' ? { replacement_url: 'https://example.com/analog' } : {}) });
+            assert.equal(res.statusCode, 200);
+            assert.equal(f.product.sticker_discontinued, Number(decision === 'discontinued'));
+            assert.equal(f.product.sticker_not_supplied, Number(decision === 'not_supplied'));
+            assert.deepEqual(f.cmsEffects, []);
+        });
+    }
+}
+
+test('sticker failure fails decision before saving and retry succeeds', async () => {
+    const f = fixture({ decision: 'discontinued', sticker_discontinued: 1 }, { stickers: 1 });
+    const body = { ids: [1], decision: '' };
+    const failed = await f.invoke('post', '/decide', body);
+    assert.equal(failed.statusCode, 500);
+    assert.match(failed.body.error, /sticker write failed/);
+    assert.equal(f.queries.some(q => q.sql.includes('SET decision =')), false);
+    assert.equal(f.row.decision, 'discontinued');
+    assert.equal((await f.invoke('post', '/decide', body)).body.updated, 1);
+    assert.equal(f.product.sticker_discontinued, 0);
+    assert.deepEqual(f.cmsEffects, []);
+});
+
+test('review failure after sticker update remains retryable including a changed retry decision', async () => {
+    const f = fixture({ decision: 'not_supplied', sticker_not_supplied: 1 }, { review: 1 });
+    const failed = await f.invoke('post', '/decide', { ids: [1], decision: '' });
+    assert.equal(failed.statusCode, 500);
+    assert.match(failed.body.error, /review write failed/);
+    assert.equal(f.row.decision, 'not_supplied');
+    assert.equal(f.product.sticker_not_supplied, 0);
+    assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'not_supplied' })).body.updated, 1);
+    assert.equal(f.product.sticker_not_supplied, 1);
+    assert.deepEqual(f.cmsEffects, []);
+});
+
+for (const [previous, decision] of [['keep', 'discontinued'], ['not_supplied', 'keep']]) {
+    test('same request retries after review save failure: ' + previous + ' -> ' + decision, async () => {
+        const f = fixture({ decision: previous, sticker_not_supplied: Number(previous === 'not_supplied') }, { review: 1 });
+        const body = { ids: [1], decision, note: 'Review note' };
+        assert.equal((await f.invoke('post', '/decide', body)).statusCode, 500);
+        assert.equal(f.row.decision, previous);
+        assert.equal((await f.invoke('post', '/decide', body)).body.updated, 1);
+        assert.equal(f.row.decision, decision);
+        assert.equal(f.product.sticker_discontinued, Number(decision === 'discontinued'));
+        assert.equal(f.product.sticker_not_supplied, 0);
+        assert.deepEqual(f.cmsEffects, decision === 'keep' ? ['open', 'activate', 'open', 'activate'] : []);
+    });
+}
+
+test('explicit Webasyst apply still synchronizes local stickers to CMS', async () => {
+    const f = fixture({ decision: 'not_supplied', status: 'with_content', cms_product_id: '42', test_cms_type: 'webasyst' });
+    const res = await f.invoke('post', '/apply', { ids: [1], confirm: true });
+    assert.equal(res.body.applied, 1);
+    assert.equal(f.stickerCalls.length, 1);
+    assert.deepEqual(f.cmsEffects, ['cms-stickers']);
+});
+
+test('missing product cannot silently save a sticker decision', async () => {
+    const f = fixture({}, { missingProduct: true });
+    assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'not_supplied' })).statusCode, 500);
+    assert.equal(f.queries.some(q => q.sql.includes('SET decision =')), false);
+    assert.equal(f.stickerCalls.length, 0);
+});
+
 test('unassigned users cannot decide, append comments or patch checks', async () => {
     const f = fixture();
-    assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'keep' }, { id: 30 })).body.updated, 0);
+    assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'not_supplied' }, { id: 30 })).body.updated, 0);
+    assert.equal(f.stickerCalls.length, 0);
     assert.equal((await f.invoke('post', '/:id/comments', { body: 'x' }, { id: 30 })).statusCode, 403);
     assert.equal((await f.invoke('patch', '/:id/checks', { key: 'name', status: 'ok' }, { id: 30 })).statusCode, 403);
     assert.equal((await f.invoke('get', '/:id/comments', {}, { id: 30 })).statusCode, 403);
@@ -145,28 +252,28 @@ for (const decision of ['add_site', 'do_not_add', 'keep_as_is', 'needs_review'])
 }
 
 for (const [decision, replacement_kind, expected] of [
-    ['keep', null, ['stickers', 'open', 'activate']],
+    ['keep', null, ['open', 'activate']],
     ['deactivate', null, ['open', 'deactivate']],
-    ['discontinued', 'none', ['open', 'deactivate']],
-    ['discontinued', 'url', ['stickers']],
-    ['discontinued', null, ['stickers']],
-    ['not_supplied', null, ['stickers']],
+    ['discontinued', 'none', []],
+    ['discontinued', 'url', []],
+    ['discontinued', null, []],
+    ['not_supplied', null, []],
 ]) {
     test('explicit apply maps ' + decision + '/' + replacement_kind + ' safely', async () => {
         const f = fixture({ decision, replacement_kind, status: 'with_content' });
         const res = await f.invoke('post', '/apply', { ids: [1], confirm: true });
         assert.equal(res.body.applied, 1, JSON.stringify(res.body));
         assert.deepEqual(f.cmsEffects, expected);
+        assert.equal(f.stickerCalls.length, ['keep', 'not_supplied', 'discontinued'].includes(decision) ? 1 : 0);
     });
 }
 
-test('discontinued without replacement requires stock confirmation before disabling', async () => {
-    const f = fixture({ decision: 'discontinued', replacement_kind: 'none', status: 'with_content', test_stock: 5 });
+test('discontinued without replacement ignores stock and only syncs features on apply', async () => {
+    const f = fixture({ decision: 'discontinued', replacement_kind: 'none', status: 'with_content', test_stock: 5, cms_product_id: '42', test_cms_type: 'webasyst' });
     const res = await f.invoke('post', '/apply', { ids: [1], confirm: true });
-    assert.equal(res.statusCode, 409);
-    assert.equal(res.body.code, 'STOCK_CONFIRM');
-    assert.deepEqual(f.cmsEffects, []);
-    assert.equal((await f.invoke('post', '/apply', { ids: [1], confirm: true, confirm_stock: true })).body.applied, 1);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.applied, 1);
+    assert.deepEqual(f.cmsEffects, ['cms-stickers']);
 });
 
 test('apply requires explicit confirmation and enforces assigned-row access', async () => {
@@ -177,14 +284,14 @@ test('apply requires explicit confirmation and enforces assigned-row access', as
 });
 
 
-test('keep hands off to content/new without CMS writes and preserves existing content progress', async () => {
+test('keep automatically activates and hands off to content/new and preserves existing content progress', async () => {
     assert.deepEqual(helpers.decisionWorkflow('keep'), { status: 'with_content', contentStatus: 'new' });
     const f = fixture({ status: 'with_sales', decision: null });
     assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'keep' })).body.updated, 1);
     const save = f.queries.find((q) => q.sql.includes('SET decision ='));
     assert.equal(save.params[4], 'with_content');
     assert.equal(save.params[5], 'new');
-    assert.deepEqual(f.cmsEffects, []);
+    assert.deepEqual(f.cmsEffects, ['open', 'activate']);
     const done = fixture({ status: 'with_content', content_status: 'done' });
     await done.invoke('post', '/decide', { ids: [1], decision: 'keep' });
     assert.equal(done.queries.find((q) => q.sql.includes('SET decision =')).params[5], 'done');
@@ -227,7 +334,7 @@ test('keep remains explicitly applicable after content is marked done', async ()
     const f = fixture({ status: 'with_content', content_status: 'done' });
     const res = await f.invoke('post', '/apply', { ids: [1], confirm: true }, { id: 20 });
     assert.equal(res.body.applied, 1);
-    assert.deepEqual(f.cmsEffects, ['stickers', 'open', 'activate']);
+    assert.deepEqual(f.cmsEffects, ['open', 'activate']);
 });
 
 for (const value of ['none', 'new', 'working', 'done', 'none,done']) {
@@ -267,3 +374,56 @@ test('content status UI exposes two options and normalizes legacy working to uns
     assert.match(source, /tdContentStatus.appendChild\(contentStatusControl\(row\)\)/);
     assert.match(source, /personSelect\(people.content, row.content_user_id, row, "content"\)/);
 });
+
+test('automatic CMS failure is not saved as success and can be retried', async () => {
+    const f = fixture({ decision: null, cms_product_id: '42', test_cms_type: 'webasyst' }, { cms: 1 });
+    const body = { ids: [1], decision: 'not_supplied' };
+    assert.equal((await f.invoke('post', '/decide', body)).statusCode, 500);
+    assert.equal(f.row.decision, null);
+    assert.equal((await f.invoke('post', '/decide', body)).body.updated, 1);
+    assert.equal(f.stickerCalls.length, 2);
+    assert.equal(f.row.decision, 'not_supplied');
+});
+
+for (const decision of ['deactivate']) {
+    test('automatic deactivation stock guard runs before any writes: ' + decision, async () => {
+        const f = fixture({ decision: null, test_stock: 5 });
+        const body = { ids: [1], decision, ...(decision === 'discontinued' ? { replacement_kind: 'none' } : {}) };
+        const res = await f.invoke('post', '/decide', body);
+        assert.equal(res.statusCode, 409);
+        assert.equal(res.body.code, 'STOCK_CONFIRM');
+        assert.equal(f.stickerCalls.length, 0);
+        assert.deepEqual(f.cmsEffects, []);
+        assert.equal((await f.invoke('post', '/decide', { ...body, confirm_stock: 1 })).body.updated, 1);
+        assert.deepEqual(f.cmsEffects, ['open', 'deactivate']);
+    });
+}
+
+test('legacy apply does not finish content workflow', async () => {
+    const f = fixture({ status: 'with_content', content_status: 'working' });
+    assert.equal((await f.invoke('post', '/apply', { ids: [1], confirm: true })).body.applied, 1);
+    assert.equal(f.queries.some(q => q.sql.includes("SET status = 'done', content_status = 'done'")), false);
+});
+
+test('discontinued none updates local flags once and only syncs CMS features', async () => {
+    const f = fixture({ decision: null, cms_product_id: '42', test_cms_type: 'webasyst' });
+    assert.equal((await f.invoke('post', '/decide', { ids: [1], decision: 'discontinued', replacement_kind: 'none' })).body.updated, 1);
+    assert.equal(f.stickerCalls.length, 1);
+    assert.equal(f.product.sticker_discontinued, 1);
+    assert.deepEqual(f.cmsEffects, ['cms-stickers']);
+});
+
+for (const replacement_kind of ['none', 'url']) {
+    test('discontinued ' + replacement_kind + ' retries failed feature sync without changing visibility', async () => {
+        const f = fixture({ decision: null, cms_product_id: '42', test_cms_type: 'webasyst', test_stock: 5 }, { cms: 1 });
+        const body = { ids: [1], decision: 'discontinued', replacement_kind,
+            ...(replacement_kind === 'url' ? { replacement_url: 'https://example.com/analog' } : {}) };
+        assert.equal((await f.invoke('post', '/decide', body)).statusCode, 500);
+        assert.equal(f.row.decision, null);
+        assert.equal(f.product.sticker_discontinued, 1);
+        assert.equal((await f.invoke('post', '/decide', body)).body.updated, 1);
+        assert.equal(f.row.decision, 'discontinued');
+        assert.equal(f.stickerCalls.length, 2);
+        assert.deepEqual(f.cmsEffects, ['cms-stickers', 'cms-stickers']);
+    });
+}

@@ -202,7 +202,7 @@
       var finish = beginLog(title);
       select.disabled = true;
       post("/api/catalog-review/assign", body).then(function (x) {
-        select.disabled = row.status === "done";
+        select.disabled = !canDecideUi(row);
         if (!x.r.ok) throw new Error(x.j.error || "Ошибка назначения");
         select.setAttribute("data-dg-cr-prev", select.value);
         finish("success", "Записано: " + fmtInt(x.j.updated));
@@ -210,7 +210,7 @@
         load();
       }).catch(function (e) {
         select.value = select.getAttribute("data-dg-cr-prev") || "";
-        select.disabled = row.status === "done";
+        select.disabled = !canDecideUi(row);
         finish("danger", "Ошибка: " + escHtml(e.message || "не записалось"));
         toast("danger", e.message);
       });
@@ -221,6 +221,17 @@
   function applyDecision(row, decision, note, confirmStock, select, extra, callbacks) {
     extra = extra || {};
     callbacks = callbacks || {};
+    if (!confirmStock && !callbacks.deactivationConfirmed && decision === "deactivate") {
+      if (callbacks.beforeStock) callbacks.beforeStock();
+      openOverlay({
+        title: "Выключить товар на сайте?",
+        text: (row.sku || "Товар") + ": карточка будет выключена на сайте при сохранении решения.",
+        okText: "Выключить товар",
+        onCancel: function () { if (select) select.value = select.getAttribute("data-dg-cr-prev") || ""; },
+        run: function () { closeOverlay(); callbacks.deactivationConfirmed = true; return applyDecision(row, decision, note, false, select, extra, callbacks); }
+      });
+      return Promise.resolve();
+    }
     toast("info", "Записываем решение…");
     var finish = beginLog((decision ? "Решение «" + (DECISION[decision] || decision) + "»" : "Решение снято") + ": " + (row.sku || ("#" + row.id)));
     if (select) select.disabled = true;
@@ -229,7 +240,7 @@
     Object.keys(extra).forEach(function (key) { body[key] = extra[key]; });
     return post("/api/catalog-review/decide", body).then(function (x) {
       if (x.r.status === 409 && x.j.code === "STOCK_CONFIRM") {
-        if (select) select.disabled = row.status === "done";
+        if (select) select.disabled = !canDecideUi(row);
         finish("warning", escHtml(x.j.error || "Есть остаток"));
         if (callbacks.beforeStock) callbacks.beforeStock();
         openOverlay({
@@ -255,7 +266,7 @@
       load();
     }).catch(function (e) {
       if (select) {
-        select.disabled = row.status === "done";
+        select.disabled = !canDecideUi(row);
         select.value = select.getAttribute("data-dg-cr-prev") || "";
       }
       finish("danger", "Ошибка: " + escHtml(e.message));
@@ -336,7 +347,7 @@
     if (select.disabled) {
       select.title = "Решение ставит менеджер по продажам этой строки или руководитель контент-отдела";
     } else {
-      select.title = "Решение сохраняется только в Datagon. Для изменения CMS отдельно нажмите «Применить на сайте» и подтвердите действие.";
+      select.title = "Решение автоматически применяется на сайте. Выключение требует подтверждения.";
     }
     var blank = document.createElement("option");
     blank.value = "";
@@ -617,39 +628,6 @@
       return "";
     }
   }
-  function canApplySite(row) {
-    return row.status === "with_content" && (isSales(row) || isContent(row)) &&
-      ["keep", "discontinued", "not_supplied", "deactivate"].indexOf(row.decision) !== -1;
-  }
-  function appendSiteAction(host, row) {
-    if (["keep", "discontinued", "not_supplied", "deactivate"].indexOf(row.decision) === -1) return;
-    if (row.status === "done") {
-      var done = document.createElement("div");
-      done.className = "small text-muted mt-2";
-      done.textContent = row.applied_at ? "Применено на сайте" : "Строка закрыта";
-      host.appendChild(done);
-      return;
-    }
-    var button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn btn-sm btn-outline-danger mt-2";
-    button.textContent = "Применить на сайте";
-    button.disabled = !canApplySite(row);
-    button.setAttribute("data-dg-notify-start", "Подтверждение изменения на сайте…");
-    button.addEventListener("click", function () {
-      if (!canApplySite(row)) return;
-      var consequence = row.decision === "keep" ? "Карточка будет включена на Альмамеде, отметки снятия будут очищены." :
-        row.decision === "deactivate" || (row.decision === "discontinued" && row.replacement_kind === "none") ? "Карточка будет выключена на Альмамеде." :
-        row.decision === "not_supplied" ? "В CMS будет записана отметка «Не поставляется»." : "В CMS будет записана отметка «Снят / аналог».";
-      openOverlay({
-        title: "Применить решение на сайте?",
-        text: (row.sku || "Товар") + ": «" + DECISION[row.decision] + "». " + consequence + " Это отдельная запись в CMS.",
-        okText: "Применить на сайте",
-        run: function () { closeOverlay(); return runApply([row.id], false, button); }
-      });
-    });
-    host.appendChild(button);
-  }
   function render(rows) {
     var tb = document.getElementById("dg-cr-tbody");
     tb.replaceChildren();
@@ -711,7 +689,7 @@
       var tdDec = document.createElement("td");
       tdDec.appendChild(decisionSelect(row));
       attachFieldLog(tdDec, row, "decision");
-      appendSiteAction(tdDec, row);
+
       if (row.decision === "discontinued") {
         var replacement = document.createElement("div");
         replacement.className = "small mt-1";
