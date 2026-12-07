@@ -11,7 +11,7 @@ const {
     productIdsForRoot,
 } = require('../lib/datagonMatchArchiveCategories');
 
-const DECISIONS = new Set(['keep', 'keep_as_is', 'discontinued', 'not_supplied', 'deactivate']);
+const { CHECK_KEYS, CHECK_STATUSES, COMMENT_SCOPES, badRequest, validateDecision, parseChecks, canAccessReview, decisionWorkflow, siteAction } = require('../lib/catalogReviewValidation');
 const SALES_SPECIALTY = 'Менеджер по продажам';
 const CONTENT_SPECIALTY = 'Контент-Менеджер';
 const CONTENT_HEAD_SPECIALTY = 'Руководитель контент отдела';
@@ -19,7 +19,16 @@ const CONTENT_HEAD_SPECIALTY = 'Руководитель контент отде
 module.exports = function catalogReviewRouter(db) {
     const router = express.Router();
 
-    async function ensureSchema() {
+    let schemaPromise;
+    function ensureSchema() {
+        if (!schemaPromise) schemaPromise = migrateSchema().catch((error) => {
+            schemaPromise = null;
+            throw error;
+        });
+        return schemaPromise;
+    }
+
+    async function migrateSchema() {
         await db.query(`
             CREATE TABLE IF NOT EXISTS dg_catalog_review (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -51,11 +60,40 @@ module.exports = function catalogReviewRouter(db) {
             `SHOW COLUMNS FROM dg_catalog_review LIKE 'content_status'`
         );
         if (!contentCols.length) {
-            await db.query(
-                `ALTER TABLE dg_catalog_review
-                    ADD COLUMN content_status VARCHAR(16) NULL AFTER status`
-            );
+            try {
+                await db.query(`ALTER TABLE dg_catalog_review ADD COLUMN content_status VARCHAR(16) NULL AFTER status`);
+            } catch (error) {
+                if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+            }
         }
+        const [columns] = await db.query('SHOW COLUMNS FROM dg_catalog_review');
+        const columnNames = new Set(columns.map((column) => column.Field));
+        for (const [name, definition] of [
+            ['replacement_kind', 'VARCHAR(8) NULL'],
+            ['replacement_url', 'VARCHAR(2048) NULL'],
+            ['checks_json', 'JSON NULL'],
+        ]) {
+            if (!columnNames.has(name)) {
+                try {
+                    await db.query(`ALTER TABLE dg_catalog_review ADD COLUMN ${name} ${definition}`);
+                } catch (error) {
+                    // Another process may have completed the same idempotent migration.
+                    if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+                }
+            }
+        }
+        await db.query(`
+            CREATE TABLE IF NOT EXISTS dg_catalog_review_comment (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                review_id INT NOT NULL,
+                body TEXT NOT NULL,
+                scope VARCHAR(16) NOT NULL DEFAULT 'general',
+                created_by INT NULL,
+                created_by_name VARCHAR(255) NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_dg_cr_comment_review (review_id, id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        `);
         await db.query(`
             CREATE TABLE IF NOT EXISTS dg_catalog_review_owner (
                 my_site_id INT NOT NULL,
@@ -168,14 +206,14 @@ module.exports = function catalogReviewRouter(db) {
     }
 
     function canSales(row, who) {
-        return who.isAdmin || who.isContentHead || Number(row.sales_user_id) === who.id;
+        return who.isAdmin || who.isContentHead || (who.id > 0 && Number(row.sales_user_id) === who.id);
     }
     function canContent(row, who) {
-        return who.isAdmin || who.isContentHead || Number(row.content_user_id) === who.id;
+        return who.isAdmin || who.isContentHead || (who.id > 0 && Number(row.content_user_id) === who.id);
     }
     function canDecide(row, who) {
         // Решение: менеджер продаж строки или руководитель контент-отдела (все строки)
-        return who.isAdmin || who.isContentHead || Number(row.sales_user_id) === who.id;
+        return who.isAdmin || who.isContentHead || (who.id > 0 && Number(row.sales_user_id) === who.id);
     }
 
     const REVIEW_LOG_LABELS = {
@@ -186,6 +224,10 @@ module.exports = function catalogReviewRouter(db) {
         content_status: 'Статус контента',
         status: 'Статус',
         content_note: 'Комментарий контента',
+        replacement_kind: 'Вид замены',
+        replacement_url: 'URL аналога',
+        comment: 'Комментарий',
+        ...Object.fromEntries([...CHECK_KEYS].map((key) => ['checks.' + key, 'Проверка: ' + key])),
     };
     const DECISION_LABELS = {
         keep: 'Оставить включенным',
@@ -193,8 +235,11 @@ module.exports = function catalogReviewRouter(db) {
         discontinued: 'Снят / аналог',
         not_supplied: 'Не поставляется',
         deactivate: 'Деактивировать',
+        add_site: 'Добавить на сайт',
+        do_not_add: 'Не добавлять',
+        needs_review: 'Нужно уточнение',
     };
-    const CONTENT_STATUS_LABELS = { new: 'Новая', working: 'В работе', done: 'Готово' };
+    const CONTENT_STATUS_LABELS = { new: 'Не выбрано', working: 'Не выбрано', done: 'Готово' };
     const ROW_STATUS_LABELS = {
         unassigned: 'Не распределено',
         with_sales: 'У менеджера',
@@ -276,30 +321,10 @@ module.exports = function catalogReviewRouter(db) {
         }
     }
 
-    /**
-     * Было ли «Деактивировать» в журнале этой строки (и отмена без включения).
-     * Нужно для «залипших» карточек: решение уже сняли, а CMS осталась выключенной.
-     */
-    async function reviewNeedsReactivateFromLog(reviewId) {
-        const [rows] = await db.query(
-            `SELECT old_value, new_value
-               FROM dg_catalog_review_log
-              WHERE review_id = ? AND field = 'decision'
-              ORDER BY id DESC
-              LIMIT 40`,
-            [reviewId]
-        );
-        const deactivateLabel = DECISION_LABELS.deactivate;
-        for (const entry of rows || []) {
-            const oldVal = String(entry.old_value || '');
-            const newVal = String(entry.new_value || '');
-            if (oldVal === deactivateLabel && newVal !== deactivateLabel) return true;
-            if (newVal === deactivateLabel) return true;
-        }
-        return false;
-    }
-
     async function applyDecisionToSite(row, who, decision) {
+        if (!['activate', 'deactivate', 'discontinued', 'not_supplied', 'clear_stickers'].includes(decision)) {
+            throw new Error('Решение не предусматривает изменения CMS');
+        }
         if (decision === 'discontinued' || decision === 'not_supplied') {
             await syncReviewStickers(row, who, decision === 'discontinued'
                 ? { sticker_discontinued: 1, sticker_not_supplied: 0 }
@@ -333,16 +358,6 @@ module.exports = function catalogReviewRouter(db) {
             `UPDATE my_products SET source_enabled = ?, updated_at = NOW() WHERE id = ? AND site_id = ?`,
             [decision === 'activate' ? 1 : 0, row.my_product_id, row.my_site_id]
         );
-    }
-
-    async function reactivateAfterDeactivateUndo(row, who) {
-        const enabled = Number(row.source_enabled) === 0 ? 0 : 1;
-        if (enabled === 1) return;
-        const fromDecision = row.decision === 'deactivate';
-        const fromLog = !fromDecision && await reviewNeedsReactivateFromLog(row.id);
-        if (!fromDecision && !fromLog) return;
-        await applyDecisionToSite(row, who, 'activate');
-        row.source_enabled = 1;
     }
 
     async function archiveSkuRows(mySiteId) {
@@ -572,6 +587,9 @@ module.exports = function catalogReviewRouter(db) {
                 discontinued: "r.decision = 'discontinued'",
                 not_supplied: "r.decision = 'not_supplied'",
                 deactivate: "r.decision = 'deactivate'",
+                add_site: "r.decision = 'add_site'",
+                do_not_add: "r.decision = 'do_not_add'",
+                needs_review: "r.decision = 'needs_review'",
             };
             const decisions = [...new Set(
                 String(req.query.decision || '')
@@ -581,6 +599,17 @@ module.exports = function catalogReviewRouter(db) {
             )];
             if (decisions.length && decisions.length < Object.keys(allowedDecision).length) {
                 where.push(`(${decisions.map((key) => allowedDecision[key]).join(' OR ')})`);
+            }
+            // Content filters explicitly scope to the keep handoff, independent of CMS application.
+            const contentStatuses = [...new Set(String(req.query.content_status || '').split(',')
+                .map((value) => ['new', 'working'].includes(value.trim()) ? 'none' : value.trim())
+                .filter((value) => ['none', 'done'].includes(value)))];
+            if (contentStatuses.length) {
+                where.push("r.decision = 'keep'");
+                const parts = [];
+                if (contentStatuses.includes('none')) parts.push("(r.content_status IS NULL OR r.content_status = '' OR r.content_status IN ('new', 'working'))");
+                if (contentStatuses.includes('done')) parts.push("r.content_status = 'done'");
+                where.push(`(${parts.join(' OR ')})`);
             }
             if (mine === 'mine' && who.id) {
                 where.push('(r.sales_user_id = ? OR r.content_user_id = ?)');
@@ -604,6 +633,24 @@ module.exports = function catalogReviewRouter(db) {
                     params.push(...managerIds);
                 }
                 if (managerNone) parts.push('r.sales_user_id IS NULL');
+                where.push(`(${parts.join(' OR ')})`);
+            }
+            const contentManagerIds = parseIds(
+                req.query.content_manager != null && String(req.query.content_manager).trim() !== ''
+                    ? req.query.content_manager
+                    : req.query.content_user_id
+            ).slice(0, 80);
+            const contentManagerNone = String(req.query.content_manager || req.query.content_user_id || '')
+                .split(',')
+                .map((part) => part.trim().toLowerCase())
+                .includes('none');
+            if (contentManagerIds.length || contentManagerNone) {
+                const parts = [];
+                if (contentManagerIds.length) {
+                    parts.push(`r.content_user_id IN (${contentManagerIds.map(() => '?').join(',')})`);
+                    params.push(...contentManagerIds);
+                }
+                if (contentManagerNone) parts.push('r.content_user_id IS NULL');
                 where.push(`(${parts.join(' OR ')})`);
             }
             if (search) {
@@ -633,6 +680,8 @@ module.exports = function catalogReviewRouter(db) {
                 `SELECT r.id, r.lane, r.my_site_id, r.my_product_id, r.parent_category_id, r.parent_category_name,
                         r.status, r.content_status, r.decision, r.sales_user_id, r.content_user_id, r.decision_note, r.content_note,
                         r.stock_qty, r.decision_at, r.applied_at, r.created_at,
+                        r.replacement_kind, r.replacement_url, r.checks_json,
+                        (SELECT COUNT(*) FROM dg_catalog_review_comment comment WHERE comment.review_id = r.id) AS comments_count,
                         mp.sku, mp.name AS product_name, mp.price, mp.currency, mp.cms_product_id, mp.source_enabled,
                         mp.source_url, site.domain AS site_domain, site.cms_type,
                         COALESCE(NULLIF(TRIM(su.full_name), ''), su.username) AS sales_name,
@@ -643,6 +692,24 @@ module.exports = function catalogReviewRouter(db) {
                 [...params, limit, offset]
             );
             const [[cnt]] = await db.query(`SELECT COUNT(*) AS total ${from}`, params);
+            for (const row of data) {
+                row.checks_json = parseChecks(row.checks_json);
+                row.comments_count = Number(row.comments_count || 0);
+            }
+            if (data.length) {
+                const [comments] = await db.query(
+                    `SELECT id, review_id, body, scope, created_by_name, created_at
+                       FROM dg_catalog_review_comment
+                      WHERE review_id IN (${data.map(() => '?').join(',')}) ORDER BY id ASC`,
+                    data.map((row) => row.id)
+                );
+                const byReview = new Map();
+                for (const comment of comments) {
+                    if (!byReview.has(Number(comment.review_id))) byReview.set(Number(comment.review_id), []);
+                    byReview.get(Number(comment.review_id)).push(comment);
+                }
+                for (const row of data) row.comments = byReview.get(Number(row.id)) || [];
+            }
             await attachStock(data);
             return res.json({
                 data,
@@ -816,182 +883,52 @@ module.exports = function catalogReviewRouter(db) {
     router.post('/decide', async (req, res) => {
         const body = req.body || {};
         const ids = parseIds(body.ids);
-        const decision = String(body.decision || '').trim();
-        const note = String(body.note || '').trim().slice(0, 500);
-        const confirmStock = body.confirm_stock === true || String(body.confirm_stock) === '1';
         if (!ids.length) return res.status(400).json({ error: 'Не выбраны строки' });
-        const clearing = !decision;
-        if (!clearing && !DECISIONS.has(decision)) return res.status(400).json({ error: 'Неизвестное решение' });
-        if (decision === 'discontinued' && !note) {
-            return res.status(400).json({ error: 'Для «Снят / аналог» напишите, куда разместить аналог или что взять в работу' });
-        }
         try {
+            const { decision, note, replacementKind, replacementUrl } = validateDecision(body);
             await ensureSchema();
             const who = actor(req);
-            const rows = await attachStock(await loadReviewRows(ids));
-            const stockHits = rows.filter(
-                (row) => decision === 'deactivate' && Number(row.stock_qty_live) > 0
-            );
-            if (stockHits.length && !confirmStock) {
-                return res.status(409).json({
-                    error: `На складе есть остаток у ${stockHits.length} товаров. Подтвердите вывод отдельно.`,
-                    code: 'STOCK_CONFIRM',
-                    count: stockHits.length,
-                });
-            }
+            const rows = await loadReviewRows(ids);
             let updated = 0;
             const skipped = [];
             for (const row of rows) {
                 const sku = row.sku || String(row.id);
-                if (row.lane !== 'out') {
-                    skipped.push({ id: row.id, sku, reason: 'не очередь вывода' });
-                    continue;
-                }
                 if (!canDecide(row, who)) {
-                    skipped.push({
-                        id: row.id,
-                        sku,
-                        reason: 'решение ставит менеджер по продажам этой строки или руководитель контент-отдела',
-                    });
+                    skipped.push({ id: row.id, sku, reason: 'решение ставит менеджер по продажам этой строки или руководитель контент-отдела' });
                     continue;
                 }
-                if (clearing) {
-                    try {
-                        if (row.decision === 'discontinued' || row.decision === 'not_supplied') {
-                            await applyDecisionToSite(row, who, 'clear_stickers');
-                        }
-                        if (row.decision === 'deactivate') {
-                            await reactivateAfterDeactivateUndo(row, who);
-                        }
-                    } catch (err) {
-                        skipped.push({ id: row.id, sku, reason: err.message || String(err) });
-                        continue;
-                    }
-                    const backStatus = row.sales_user_id && row.content_user_id ? 'with_sales' : 'unassigned';
-                    await db.query(
-                        `UPDATE dg_catalog_review
-                            SET decision = NULL, decision_note = NULL, content_status = NULL,
-                                status = ?, decision_by = NULL, decision_at = NULL,
-                                applied_at = NULL, applied_by = NULL, updated_at = NOW()
-                          WHERE id = ?`,
-                        [backStatus, row.id]
-                    );
-                    await writeReviewLogs(who, [
-                        {
-                            reviewId: row.id,
-                            field: 'decision',
-                            oldValue: DECISION_LABELS[row.decision] || row.decision,
-                            newValue: null,
-                            action: 'clear',
-                        },
-                        { reviewId: row.id, field: 'decision_note', oldValue: row.decision_note, newValue: null, action: 'clear' },
-                        {
-                            reviewId: row.id,
-                            field: 'status',
-                            oldValue: ROW_STATUS_LABELS[row.status] || row.status,
-                            newValue: ROW_STATUS_LABELS[backStatus] || backStatus,
-                            action: 'clear',
-                        },
-                        {
-                            reviewId: row.id,
-                            field: 'content_status',
-                            oldValue: CONTENT_STATUS_LABELS[row.content_status] || row.content_status,
-                            newValue: null,
-                            action: 'clear',
-                        },
-                    ]);
-                    updated += 1;
-                    continue;
+                // Intake decisions also work on an existing `in` row; no product is created here.
+                const workflow = decision ? decisionWorkflow(decision) : {
+                    status: reviewStatusForOwners(row.sales_user_id, row.content_user_id), contentStatus: null,
+                };
+                if (workflow.status === 'with_content' && decision === row.decision && row.status === 'with_content') {
+                    workflow.status = row.status;
+                    workflow.contentStatus = row.content_status;
                 }
-                if (
-                    row.status === 'with_content'
-                    && decision === 'discontinued'
-                    && row.decision === 'discontinued'
-                    && note
-                ) {
-                    await db.query(
-                        `UPDATE dg_catalog_review
-                            SET decision_note = ?, updated_at = NOW()
-                          WHERE id = ?`,
-                        [note, row.id]
-                    );
-                    await writeReviewLogs(who, [{
-                        reviewId: row.id,
-                        field: 'decision_note',
-                        oldValue: row.decision_note,
-                        newValue: note,
-                    }]);
-                    updated += 1;
-                    continue;
-                }
-                const leaveCatalog = decision === 'keep' || decision === 'keep_as_is';
-                let status = 'done';
-                let contentStatus = leaveCatalog ? null : 'done';
-                try {
-                    if (row.decision === 'discontinued' || row.decision === 'not_supplied') {
-                        if (leaveCatalog || decision === 'deactivate') {
-                            await applyDecisionToSite(row, who, 'clear_stickers');
-                        }
-                    }
-                    if (decision === 'keep') {
-                        // Всегда включить на Альмамеде (в т.ч. после ошибочной деактивации)
-                        await applyDecisionToSite(row, who, 'activate');
-                    } else if (decision === 'keep_as_is') {
-                        // Сайт не трогаем: как есть включён/выключен
-                    } else if (decision === 'discontinued' || decision === 'not_supplied') {
-                        if (row.decision === 'deactivate') {
-                            await reactivateAfterDeactivateUndo(row, who);
-                        }
-                        await applyDecisionToSite(row, who, decision);
-                    } else {
-                        await applyDecisionToSite(row, who, decision);
-                    }
-                } catch (err) {
-                    skipped.push({ id: row.id, sku, reason: err.message || String(err) });
-                    continue;
-                }
-                const stock = row.stock_qty_live == null ? null : row.stock_qty_live;
+                // Datagon-only save. Even clearing/changing a previously applied decision never undoes CMS implicitly.
                 await db.query(
                     `UPDATE dg_catalog_review
-                        SET decision = ?, status = ?, content_status = ?, decision_by = ?, decision_at = NOW(),
-                            decision_note = ?, stock_qty = ?,
-                            applied_at = IF(? = 'done', NOW(), NULL),
-                            applied_by = IF(? = 'done', ?, NULL),
-                            updated_at = NOW()
+                        SET decision = ?, decision_note = ?, replacement_kind = ?, replacement_url = ?,
+                            status = ?, content_status = ?, decision_by = ?, decision_at = ?,
+                            applied_at = NULL, applied_by = NULL, updated_at = NOW()
                       WHERE id = ?`,
-                    [decision, status, contentStatus, who.id || null, note || null, stock, status, status, who.id || null, row.id]
+                    [decision || null, note || null, replacementKind, replacementUrl,
+                        workflow.status, workflow.contentStatus, decision ? who.id || null : null,
+                        decision ? new Date() : null, row.id]
                 );
                 await writeReviewLogs(who, [
-                    {
-                        reviewId: row.id,
-                        field: 'decision',
-                        oldValue: DECISION_LABELS[row.decision] || row.decision,
-                        newValue: DECISION_LABELS[decision] || decision,
-                    },
+                    { reviewId: row.id, field: 'decision', oldValue: DECISION_LABELS[row.decision] || row.decision, newValue: DECISION_LABELS[decision] || null },
                     { reviewId: row.id, field: 'decision_note', oldValue: row.decision_note, newValue: note || null },
-                    {
-                        reviewId: row.id,
-                        field: 'status',
-                        oldValue: ROW_STATUS_LABELS[row.status] || row.status,
-                        newValue: ROW_STATUS_LABELS[status] || status,
-                    },
-                    {
-                        reviewId: row.id,
-                        field: 'content_status',
-                        oldValue: CONTENT_STATUS_LABELS[row.content_status] || row.content_status,
-                        newValue: CONTENT_STATUS_LABELS[contentStatus] || contentStatus,
-                    },
+                    { reviewId: row.id, field: 'replacement_kind', oldValue: row.replacement_kind, newValue: replacementKind },
+                    { reviewId: row.id, field: 'replacement_url', oldValue: row.replacement_url, newValue: replacementUrl },
+                    { reviewId: row.id, field: 'status', oldValue: ROW_STATUS_LABELS[row.status] || row.status, newValue: ROW_STATUS_LABELS[workflow.status] || workflow.status },
+                    { reviewId: row.id, field: 'content_status', oldValue: row.content_status, newValue: workflow.contentStatus },
                 ]);
                 updated += 1;
             }
-            return res.json({
-                success: true,
-                updated,
-                skipped: skipped.length,
-                skip_reasons: skipped.slice(0, 20),
-            });
+            return res.json({ success: true, updated, skipped: skipped.length, skip_reasons: skipped.slice(0, 20) });
         } catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(e.status || 500).json({ error: e.message });
         }
     });
 
@@ -1098,7 +1035,7 @@ module.exports = function catalogReviewRouter(db) {
             const who = actor(req);
             const rows = await attachStock(await loadReviewRows(ids));
             const stockHits = rows.filter(
-                (row) => row.decision === 'deactivate' && Number(row.stock_qty_live) > 0
+                (row) => canAccessReview(row, who) && row.status === 'with_content' && siteAction(row.decision, row.replacement_kind) === 'deactivate' && Number(row.stock_qty_live) > 0
             );
             if (stockHits.length && !confirmStock) {
                 return res.status(409).json({
@@ -1109,11 +1046,19 @@ module.exports = function catalogReviewRouter(db) {
             }
             let applied = 0;
             const errors = [];
+            const skipped = [];
             for (const row of rows) {
                 if (row.status !== 'with_content' || (!canContent(row, who) && !canSales(row, who))) continue;
-                if (!['discontinued', 'not_supplied', 'deactivate'].includes(String(row.decision || ''))) continue;
+                const action = siteAction(String(row.decision || ''), row.replacement_kind);
+                if (!action) {
+                    skipped.push({ id: row.id, sku: row.sku, reason: 'решение не предусматривает изменения CMS' });
+                    continue;
+                }
                 try {
-                    await applyDecisionToSite(row, who, row.decision);
+                    if (row.decision === 'keep') {
+                        await applyDecisionToSite(row, who, 'clear_stickers');
+                    }
+                    await applyDecisionToSite(row, who, action);
                     await db.query(
                         `UPDATE dg_catalog_review
                             SET status = 'done', content_status = 'done', applied_at = NOW(), applied_by = ?, stock_qty = ?, updated_at = NOW()
@@ -1143,10 +1088,81 @@ module.exports = function catalogReviewRouter(db) {
                     }
                 }
             }
-            return res.json({ success: true, applied, errors });
+            return res.json({ success: true, applied, errors, skipped: skipped.length, skip_reasons: skipped.slice(0, 20) });
         } catch (e) {
             return res.status(500).json({ error: e.message });
         }
+    });
+
+    async function accessibleReview(req) {
+        if (!/^[1-9]\d*$/.test(String(req.params.id || ''))) throw badRequest('Некорректная строка');
+        const id = Number(req.params.id);
+        if (!Number.isSafeInteger(id)) throw badRequest('Некорректная строка');
+        await ensureSchema();
+        const [row] = await loadReviewRows([id]);
+        if (!row) { const error = new Error('Строка не найдена'); error.status = 404; throw error; }
+        if (!canAccessReview(row, actor(req))) { const error = new Error('Нет доступа к строке'); error.status = 403; throw error; }
+        return row;
+    }
+
+    router.get('/:id/comments', async (req, res) => {
+        try {
+            const row = await accessibleReview(req);
+            const [data] = await db.query(
+                `SELECT id, body, scope, created_by_name, created_at
+                   FROM dg_catalog_review_comment WHERE review_id = ? ORDER BY id ASC`, [row.id]
+            );
+            return res.json({ success: true, data });
+        } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+    });
+
+    router.post('/:id/comments', async (req, res) => {
+        try {
+            const body = req.body || {};
+            if (typeof body.body !== 'string' || !body.body.trim() || body.body.trim().length > 5000) {
+                throw badRequest('Комментарий должен содержать от 1 до 5000 символов');
+            }
+            const scope = body.scope == null ? 'general' : String(body.scope);
+            if (!COMMENT_SCOPES.has(scope)) throw badRequest('Неизвестный раздел комментария');
+            const row = await accessibleReview(req);
+            if (scope === 'dealmed' && !canDecide(row, actor(req))) {
+                const error = new Error('Проверку аналога выполняет назначенный менеджер продаж');
+                error.status = 403; throw error;
+            }
+            const who = actor(req);
+            const text = body.body.trim();
+            const [result] = await db.query(
+                `INSERT INTO dg_catalog_review_comment (review_id, body, scope, created_by, created_by_name)
+                 VALUES (?, ?, ?, ?, ?)`, [row.id, text, scope, who.id || null, who.full_name || who.username || null]
+            );
+            await writeReviewLogs(who, [{ reviewId: row.id, field: 'comment', oldValue: null, newValue: '#' + result.insertId + ' [' + scope + '] ' + text, action: 'append' }]);
+            const [data] = await db.query(
+                `SELECT id, body, scope, created_by_name, created_at FROM dg_catalog_review_comment WHERE id = ? AND review_id = ?`,
+                [result.insertId, row.id]
+            );
+            return res.json({ success: true, data: data[0] });
+        } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+    });
+
+    router.patch('/:id/checks', async (req, res) => {
+        try {
+            const { key, status } = req.body || {};
+            if (!CHECK_KEYS.has(key) || !CHECK_STATUSES.has(status)) throw badRequest('Неизвестная проверка или статус');
+            const row = await accessibleReview(req);
+            if (key === 'dealmed' && !canDecide(row, actor(req))) {
+                const error = new Error('Проверку аналога выполняет назначенный менеджер продаж');
+                error.status = 403; throw error;
+            }
+            const before = parseChecks(row.checks_json);
+            await db.query(
+                `UPDATE dg_catalog_review
+                    SET checks_json = JSON_SET(COALESCE(checks_json, JSON_OBJECT()), ?, ?), updated_at = NOW()
+                  WHERE id = ?`, ['$.' + key, status, row.id]
+            );
+            await writeReviewLogs(actor(req), [{ reviewId: row.id, field: 'checks.' + key, oldValue: before[key], newValue: status }]);
+            const [[fresh]] = await db.query('SELECT checks_json FROM dg_catalog_review WHERE id = ?', [row.id]);
+            return res.json({ success: true, checks: parseChecks(fresh.checks_json) });
+        } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
     });
 
     router.get('/:id/log', async (req, res) => {
@@ -1156,7 +1172,7 @@ module.exports = function catalogReviewRouter(db) {
         const limit = Math.max(1, Math.min(parseInt(String(req.query.limit || '50'), 10) || 50, 200));
         const offset = Math.max(0, parseInt(String(req.query.offset || '0'), 10) || 0);
         try {
-            await ensureSchema();
+            await accessibleReview(req);
             const where = ['review_id = ?'];
             const params = [reviewId];
             if (field && REVIEW_LOG_LABELS[field]) {
@@ -1185,7 +1201,7 @@ module.exports = function catalogReviewRouter(db) {
                 offset,
             });
         } catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(e.status || 500).json({ error: e.message });
         }
     });
 

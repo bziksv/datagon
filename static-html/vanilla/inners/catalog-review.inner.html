@@ -4,7 +4,7 @@
       <div class="page-title-icon"><i class="pe-7s-check icon-gradient bg-mean-fruit"></i></div>
       <div>
         Проверка каталога
-        <div class="page-title-subheading">Последняя проверка товаров из архива сопоставления: оставить включенным / тек. состояние, пометить или выключить на сайте.</div>
+        <div class="page-title-subheading">Последняя проверка товаров из архива сопоставления: принять решение по товару, сохранить комментарии и дополнительные проверки.</div>
       </div>
     </div>
   </div>
@@ -32,12 +32,13 @@
           <input type="search" class="form-control" id="dg-cr-search" placeholder="Артикул, название, категория" autocomplete="off" />
         </div>
         <div class="col-6 col-md-3">
-          <label class="form-label mb-0 small text-uppercase text-muted" for="dg-cr-decision-btn">Решение</label>
+          <label class="form-label mb-0 small text-uppercase text-muted" for="dg-cr-decision-btn">Решение МП</label>
           <div class="dropdown w-100">
             <button type="button" class="btn btn-outline-secondary dg-vanilla-dropdown-toggle w-100 text-start text-truncate" id="dg-cr-decision-btn" aria-expanded="false" aria-haspopup="true" title="Можно отметить несколько решений. Список обновится после «Применить».">
               <span id="dg-cr-decision-label">Все</span>
             </button>
             <div class="dropdown-menu p-2" id="dg-cr-decision-menu" style="min-width: 240px">
+              <input type="search" class="form-control form-control-sm mb-2" id="dg-cr-decision-q" placeholder="Найти решение МП" autocomplete="off" />
               <div id="dg-cr-decision-list"></div>
             </div>
           </div>
@@ -89,12 +90,43 @@
             </div>
           </div>
         </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label mb-0 small text-uppercase text-muted" for="dg-cr-content-manager-btn">Контент-менеджер</label>
+          <div class="dropdown w-100">
+            <button
+              type="button"
+              class="btn btn-outline-secondary dg-vanilla-dropdown-toggle w-100 text-start text-truncate"
+              id="dg-cr-content-manager-btn"
+              aria-expanded="false"
+              aria-haspopup="true"
+              title="Несколько контент-менеджеров. Список обновится после «Применить»."
+            >
+              <span id="dg-cr-content-manager-label">Все</span>
+            </button>
+            <div class="dropdown-menu p-2" id="dg-cr-content-manager-menu" style="min-width: 260px; width: min(360px, calc(100vw - 1.5rem))">
+              <input type="search" class="form-control form-control-sm mb-2" id="dg-cr-content-manager-q" placeholder="Найти контент-менеджера" autocomplete="off" />
+              <div id="dg-cr-content-manager-list" style="max-height: 280px; overflow: auto"></div>
+            </div>
+          </div>
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label mb-0 small text-uppercase text-muted" for="dg-cr-content-status-btn">Статус контента</label>
+          <div class="dropdown w-100">
+            <button type="button" class="btn btn-outline-secondary dg-vanilla-dropdown-toggle w-100 text-start text-truncate" id="dg-cr-content-status-btn" aria-expanded="false" aria-haspopup="true"><span id="dg-cr-content-status-label">Все</span></button>
+            <div class="dropdown-menu p-2" style="min-width:240px">
+              <input type="search" class="form-control form-control-sm mb-2" id="dg-cr-content-status-q" placeholder="Найти статус контента" autocomplete="off" />
+              <div id="dg-cr-content-status-list"></div>
+              <div class="small text-muted">Только «Оставить включенным». После «Применить».</div>
+            </div>
+          </div>
+        </div>
         <div class="col-12 col-md-4 d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-outline-primary" id="dg-cr-unreviewed" data-dg-notify-start="Показываем мои непроверенные товары…">Мои непроверенные</button>
           <button type="button" class="btn btn-primary" id="dg-cr-apply" data-dg-notify-start="Применяем фильтр очереди…">Применить</button>
           <button type="button" class="btn btn-outline-primary" id="dg-cr-intake-open" data-dg-notify-start="Открываем категории архива…">Взять из архива</button>
         </div>
       </div>
-      <p class="small text-muted mt-2 mb-0">Решение сразу пишет на Альмамед: «Оставить включенным» включает карточку; «Оставить тек. состояние» сайт не трогает (удобно для уже включённых); «Снят / аналог» и «Не поставляется» — галки; «Деактивировать» выключает. «Не выбрано» снимает решение и откатывает галки/деактивацию, сделанные отсюда. Решение доступно менеджеру продаж строки и <strong>руководителю контент-отдела</strong> (все строки). Фильтры пишутся в URL после «Применить». Если на складе есть остаток, выключение спросит подтверждение.</p>
+      <p class="small text-muted mt-2 mb-0">Любое решение сохраняется только в Datagon и само по себе не меняет сайт. Для решений «Оставить включенным», «Снят / аналог», «Не поставляется» и «Деактивировать» доступна отдельная кнопка «Применить на сайте» с подтверждением: она включает карточку, записывает отметки или выключает её в CMS. При наличии остатка выключение требует дополнительного подтверждения. «Добавляем на наш сайт», «Не добавляем на наш сайт», «Требует дополнительной проверки» и «Оставить без изменений» не изменяют CMS. Для «Снят / аналог» выберите отсутствие аналога или ссылку на него; для «Требует дополнительной проверки» обязателен комментарий. «Не выбрано» снимает решение только в Datagon и не отменяет уже выполненные изменения на сайте. Решение ставит менеджер продаж строки или руководитель контент-отдела; применить его на сайте может также назначенный контент-менеджер. При «Оставить включенным» контент-менеджер отмечает отдельно «Не выбрано» / «Готово»; статус контента не меняет CMS. Фильтры применяются по кнопке «Применить».</p>
     </div>
   </div>
 
@@ -106,15 +138,19 @@
     <div class="card-body">
       <div id="dg-cr-action-log" class="alert mt-0 mb-3 d-none" role="status"></div>
       <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover mb-0 dg-cr-review-table">
           <thead>
             <tr>
               <th>Категория</th>
               <th>Товар</th>
               <th>Цена</th>
               <th>Остаток</th>
-              <th>Решение</th>
+              <th>Решение МП</th>
+              <th>Комментарий</th>
+              <th>Дополнительные проверки</th>
               <th>Менеджер</th>
+              <th>Контент-менеджер</th>
+              <th>Статус контента</th>
             </tr>
           </thead>
           <tbody id="dg-cr-tbody"></tbody>
@@ -189,7 +225,19 @@
     </div>
     <div class="card-body">
       <p id="dg-cr-overlay-text" class="mb-2"></p>
-      <textarea class="form-control d-none mb-2" id="dg-cr-overlay-note" rows="3" placeholder="Комментарий"></textarea>
+      <div id="dg-cr-overlay-replacement" class="d-none mb-3">
+        <label for="dg-cr-replacement-kind" class="form-label">Действие с аналогом</label>
+        <select id="dg-cr-replacement-kind" class="form-select mb-2">
+          <option value="none">Убрать товар, аналога нет</option>
+          <option value="url">Ссылка на аналог</option>
+        </select>
+        <div class="dg-cr-replacement-url-wrap d-none">
+          <label for="dg-cr-replacement-url" class="form-label">Ссылка на аналог (http / https)</label>
+          <input type="url" id="dg-cr-replacement-url" class="form-control" placeholder="https://…" />
+        </div>
+      </div>
+      <div id="dg-cr-overlay-error" class="small text-danger mb-2" role="alert"></div>
+      <textarea aria-label="Комментарий к решению" class="form-control d-none mb-2" id="dg-cr-overlay-note" rows="3" placeholder="Комментарий"></textarea>
       <div id="dg-cr-overlay-cats" class="d-none mb-2">
         <input type="search" class="form-control mb-2" id="dg-cr-cat-q" placeholder="Найти категорию" autocomplete="off" />
         <div id="dg-cr-cat-list" style="max-height:280px;overflow:auto"></div>
@@ -198,6 +246,28 @@
         <button type="button" class="btn btn-outline-secondary" id="dg-cr-overlay-cancel">Отмена</button>
         <button type="button" class="btn btn-danger" id="dg-cr-overlay-ok" data-dg-notify-start="Выполняем…">Подтвердить</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div id="dg-cr-comments-overlay" class="dg-cr-log-overlay d-none" aria-hidden="true">
+  <div class="dg-cr-log-backdrop" id="dg-cr-comments-backdrop"></div>
+  <div class="dg-cr-log-panel card shadow" role="dialog" aria-modal="true" aria-labelledby="dg-cr-comments-title">
+    <div class="card-header d-flex align-items-center justify-content-between gap-2">
+      <div id="dg-cr-comments-title">Комментарии</div>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="dg-cr-comments-close">Закрыть</button>
+    </div>
+    <div class="card-body dg-cr-comments-body">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small text-muted">История комментариев · записи нельзя изменить или удалить</span>
+        <button type="button" id="dg-cr-comments-reload" class="btn btn-sm btn-outline-secondary" data-dg-notify-start="Обновляем комментарии…">Обновить</button>
+      </div>
+      <div id="dg-cr-comments-history" class="mb-3" role="status"></div>
+      <p id="dg-cr-comments-readonly" class="small text-muted d-none">Добавление доступно менеджеру продаж или контента этой строки и руководителю.</p>
+      <label for="dg-cr-comments-input" class="form-label">Новый комментарий</label>
+      <textarea id="dg-cr-comments-input" class="form-control mb-2" rows="3" maxlength="5000" placeholder="Добавить комментарий в историю"></textarea>
+      <div id="dg-cr-comments-error" class="small text-danger mb-2" role="status"></div>
+      <button type="button" id="dg-cr-comments-add" class="btn btn-primary" data-dg-notify-start="Добавляем комментарий…">Добавить комментарий</button>
     </div>
   </div>
 </div>

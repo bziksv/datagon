@@ -99,6 +99,41 @@
   body[data-dg-active-nav="catalog-review"] .dg-cr-balance-bar.is-zero {
     width: 0;
   }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check { min-width: 15rem; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check select { min-width: 0; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-comments-body { overflow-y: auto; }
+  /* Keep working controls readable; wide content scrolls inside the existing wrapper. */
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table { min-width: 1740px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th {
+    padding: 12px; background: #f8f9fa; color: #495057; white-space: nowrap;
+    border-bottom: 1px solid #dee2e6; user-select: text;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table td {
+    padding: 16px 12px; vertical-align: top; border-bottom: 1px solid #e9ecef;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(1) { min-width: 130px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(2) { min-width: 280px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(3) { min-width: 110px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table td:nth-child(3),
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table td:nth-child(4) {
+    white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(5) { min-width: 230px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(6) { min-width: 240px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(7) { min-width: 300px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(8),
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(9) { min-width: 210px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(10) { min-width: 160px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table td:nth-child(2) a {
+    display: inline-block; margin: 4px 0; line-height: 1.5;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check {
+    padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid #edf0f2;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check:last-child { border-bottom: 0; margin-bottom: 0; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check label { color: #495057; line-height: 1.4; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table .dg-cr-comment-text { line-height: 1.5; }
 </style>
 
   <style>
@@ -1025,7 +1060,7 @@
       <div class="page-title-icon"><i class="pe-7s-check icon-gradient bg-mean-fruit"></i></div>
       <div>
         Проверка каталога
-        <div class="page-title-subheading">Последняя проверка товаров из архива сопоставления: оставить включенным / тек. состояние, пометить или выключить на сайте.</div>
+        <div class="page-title-subheading">Последняя проверка товаров из архива сопоставления: принять решение по товару, сохранить комментарии и дополнительные проверки.</div>
       </div>
     </div>
   </div>
@@ -1053,12 +1088,13 @@
           <input type="search" class="form-control" id="dg-cr-search" placeholder="Артикул, название, категория" autocomplete="off" />
         </div>
         <div class="col-6 col-md-3">
-          <label class="form-label mb-0 small text-uppercase text-muted" for="dg-cr-decision-btn">Решение</label>
+          <label class="form-label mb-0 small text-uppercase text-muted" for="dg-cr-decision-btn">Решение МП</label>
           <div class="dropdown w-100">
             <button type="button" class="btn btn-outline-secondary dg-vanilla-dropdown-toggle w-100 text-start text-truncate" id="dg-cr-decision-btn" aria-expanded="false" aria-haspopup="true" title="Можно отметить несколько решений. Список обновится после «Применить».">
               <span id="dg-cr-decision-label">Все</span>
             </button>
             <div class="dropdown-menu p-2" id="dg-cr-decision-menu" style="min-width: 240px">
+              <input type="search" class="form-control form-control-sm mb-2" id="dg-cr-decision-q" placeholder="Найти решение МП" autocomplete="off" />
               <div id="dg-cr-decision-list"></div>
             </div>
           </div>
@@ -1110,12 +1146,43 @@
             </div>
           </div>
         </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label mb-0 small text-uppercase text-muted" for="dg-cr-content-manager-btn">Контент-менеджер</label>
+          <div class="dropdown w-100">
+            <button
+              type="button"
+              class="btn btn-outline-secondary dg-vanilla-dropdown-toggle w-100 text-start text-truncate"
+              id="dg-cr-content-manager-btn"
+              aria-expanded="false"
+              aria-haspopup="true"
+              title="Несколько контент-менеджеров. Список обновится после «Применить»."
+            >
+              <span id="dg-cr-content-manager-label">Все</span>
+            </button>
+            <div class="dropdown-menu p-2" id="dg-cr-content-manager-menu" style="min-width: 260px; width: min(360px, calc(100vw - 1.5rem))">
+              <input type="search" class="form-control form-control-sm mb-2" id="dg-cr-content-manager-q" placeholder="Найти контент-менеджера" autocomplete="off" />
+              <div id="dg-cr-content-manager-list" style="max-height: 280px; overflow: auto"></div>
+            </div>
+          </div>
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label mb-0 small text-uppercase text-muted" for="dg-cr-content-status-btn">Статус контента</label>
+          <div class="dropdown w-100">
+            <button type="button" class="btn btn-outline-secondary dg-vanilla-dropdown-toggle w-100 text-start text-truncate" id="dg-cr-content-status-btn" aria-expanded="false" aria-haspopup="true"><span id="dg-cr-content-status-label">Все</span></button>
+            <div class="dropdown-menu p-2" style="min-width:240px">
+              <input type="search" class="form-control form-control-sm mb-2" id="dg-cr-content-status-q" placeholder="Найти статус контента" autocomplete="off" />
+              <div id="dg-cr-content-status-list"></div>
+              <div class="small text-muted">Только «Оставить включенным». После «Применить».</div>
+            </div>
+          </div>
+        </div>
         <div class="col-12 col-md-4 d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-outline-primary" id="dg-cr-unreviewed" data-dg-notify-start="Показываем мои непроверенные товары…">Мои непроверенные</button>
           <button type="button" class="btn btn-primary" id="dg-cr-apply" data-dg-notify-start="Применяем фильтр очереди…">Применить</button>
           <button type="button" class="btn btn-outline-primary" id="dg-cr-intake-open" data-dg-notify-start="Открываем категории архива…">Взять из архива</button>
         </div>
       </div>
-      <p class="small text-muted mt-2 mb-0">Решение сразу пишет на Альмамед: «Оставить включенным» включает карточку; «Оставить тек. состояние» сайт не трогает (удобно для уже включённых); «Снят / аналог» и «Не поставляется» — галки; «Деактивировать» выключает. «Не выбрано» снимает решение и откатывает галки/деактивацию, сделанные отсюда. Решение доступно менеджеру продаж строки и <strong>руководителю контент-отдела</strong> (все строки). Фильтры пишутся в URL после «Применить». Если на складе есть остаток, выключение спросит подтверждение.</p>
+      <p class="small text-muted mt-2 mb-0">Любое решение сохраняется только в Datagon и само по себе не меняет сайт. Для решений «Оставить включенным», «Снят / аналог», «Не поставляется» и «Деактивировать» доступна отдельная кнопка «Применить на сайте» с подтверждением: она включает карточку, записывает отметки или выключает её в CMS. При наличии остатка выключение требует дополнительного подтверждения. «Добавляем на наш сайт», «Не добавляем на наш сайт», «Требует дополнительной проверки» и «Оставить без изменений» не изменяют CMS. Для «Снят / аналог» выберите отсутствие аналога или ссылку на него; для «Требует дополнительной проверки» обязателен комментарий. «Не выбрано» снимает решение только в Datagon и не отменяет уже выполненные изменения на сайте. Решение ставит менеджер продаж строки или руководитель контент-отдела; применить его на сайте может также назначенный контент-менеджер. При «Оставить включенным» контент-менеджер отмечает отдельно «Не выбрано» / «Готово»; статус контента не меняет CMS. Фильтры применяются по кнопке «Применить».</p>
     </div>
   </div>
 
@@ -1127,15 +1194,19 @@
     <div class="card-body">
       <div id="dg-cr-action-log" class="alert mt-0 mb-3 d-none" role="status"></div>
       <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover mb-0 dg-cr-review-table">
           <thead>
             <tr>
               <th>Категория</th>
               <th>Товар</th>
               <th>Цена</th>
               <th>Остаток</th>
-              <th>Решение</th>
+              <th>Решение МП</th>
+              <th>Комментарий</th>
+              <th>Дополнительные проверки</th>
               <th>Менеджер</th>
+              <th>Контент-менеджер</th>
+              <th>Статус контента</th>
             </tr>
           </thead>
           <tbody id="dg-cr-tbody"></tbody>
@@ -1210,7 +1281,19 @@
     </div>
     <div class="card-body">
       <p id="dg-cr-overlay-text" class="mb-2"></p>
-      <textarea class="form-control d-none mb-2" id="dg-cr-overlay-note" rows="3" placeholder="Комментарий"></textarea>
+      <div id="dg-cr-overlay-replacement" class="d-none mb-3">
+        <label for="dg-cr-replacement-kind" class="form-label">Действие с аналогом</label>
+        <select id="dg-cr-replacement-kind" class="form-select mb-2">
+          <option value="none">Убрать товар, аналога нет</option>
+          <option value="url">Ссылка на аналог</option>
+        </select>
+        <div class="dg-cr-replacement-url-wrap d-none">
+          <label for="dg-cr-replacement-url" class="form-label">Ссылка на аналог (http / https)</label>
+          <input type="url" id="dg-cr-replacement-url" class="form-control" placeholder="https://…" />
+        </div>
+      </div>
+      <div id="dg-cr-overlay-error" class="small text-danger mb-2" role="alert"></div>
+      <textarea aria-label="Комментарий к решению" class="form-control d-none mb-2" id="dg-cr-overlay-note" rows="3" placeholder="Комментарий"></textarea>
       <div id="dg-cr-overlay-cats" class="d-none mb-2">
         <input type="search" class="form-control mb-2" id="dg-cr-cat-q" placeholder="Найти категорию" autocomplete="off" />
         <div id="dg-cr-cat-list" style="max-height:280px;overflow:auto"></div>
@@ -1219,6 +1302,28 @@
         <button type="button" class="btn btn-outline-secondary" id="dg-cr-overlay-cancel">Отмена</button>
         <button type="button" class="btn btn-danger" id="dg-cr-overlay-ok" data-dg-notify-start="Выполняем…">Подтвердить</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div id="dg-cr-comments-overlay" class="dg-cr-log-overlay d-none" aria-hidden="true">
+  <div class="dg-cr-log-backdrop" id="dg-cr-comments-backdrop"></div>
+  <div class="dg-cr-log-panel card shadow" role="dialog" aria-modal="true" aria-labelledby="dg-cr-comments-title">
+    <div class="card-header d-flex align-items-center justify-content-between gap-2">
+      <div id="dg-cr-comments-title">Комментарии</div>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="dg-cr-comments-close">Закрыть</button>
+    </div>
+    <div class="card-body dg-cr-comments-body">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small text-muted">История комментариев · записи нельзя изменить или удалить</span>
+        <button type="button" id="dg-cr-comments-reload" class="btn btn-sm btn-outline-secondary" data-dg-notify-start="Обновляем комментарии…">Обновить</button>
+      </div>
+      <div id="dg-cr-comments-history" class="mb-3" role="status"></div>
+      <p id="dg-cr-comments-readonly" class="small text-muted d-none">Добавление доступно менеджеру продаж или контента этой строки и руководителю.</p>
+      <label for="dg-cr-comments-input" class="form-label">Новый комментарий</label>
+      <textarea id="dg-cr-comments-input" class="form-control mb-2" rows="3" maxlength="5000" placeholder="Добавить комментарий в историю"></textarea>
+      <div id="dg-cr-comments-error" class="small text-danger mb-2" role="status"></div>
+      <button type="button" id="dg-cr-comments-add" class="btn btn-primary" data-dg-notify-start="Добавляем комментарий…">Добавить комментарий</button>
     </div>
   </div>
 </div>
@@ -1342,11 +1447,14 @@
     people: null,
     pending: null,
     decisions: [],
+    contentStatuses: [],
     site: "all",
     categoryIds: [],
     categoryOptions: [],
     managerIds: [],
     managerNone: false,
+    contentManagerIds: [],
+    contentManagerNone: false,
     me: null
   };
   var urlSyncTimer = null;
@@ -1358,24 +1466,30 @@
     content_done: "Готово"
   };
   var CONTENT_STATUS = {
-    new: "Новая",
-    working: "В работе",
+    new: "Не выбрано",
     done: "Готово"
   };
+  var CONTENT_FILTER = { none: "Не выбрано", done: "Готово" };
   var DECISION = {
     keep: "Оставить включенным",
-    keep_as_is: "Оставить тек. состояние",
+    keep_as_is: "Оставить без изменений",
     discontinued: "Снят / аналог",
     not_supplied: "Не поставляется",
-    deactivate: "Деактивировать"
+    deactivate: "Деактивировать",
+    add_site: "Добавляем на наш сайт",
+    do_not_add: "Не добавляем на наш сайт",
+    needs_review: "Требует дополнительной проверки"
   };
   var DECISION_FILTER = {
     none: "Не выбрано",
     keep: "Оставить включенным",
-    keep_as_is: "Оставить тек. состояние",
+    keep_as_is: "Оставить без изменений",
     discontinued: "Снят / аналог",
     not_supplied: "Не поставляется",
-    deactivate: "Деактивировать"
+    deactivate: "Деактивировать",
+    add_site: "Добавляем на наш сайт",
+    do_not_add: "Не добавляем на наш сайт",
+    needs_review: "Требует дополнительной проверки"
   };
 
   var logTimer = null;
@@ -1404,8 +1518,10 @@
     var mine = document.getElementById("dg-cr-mine");
     var search = document.getElementById("dg-cr-search").value.trim();
     var parts = [];
+    parts.push("контент: " + contentFilterText(state.contentStatuses));
     parts.push("решение: " + decisionButtonText(state.decisions));
     parts.push("чьи: " + (mine && mine.selectedOptions[0] ? mine.selectedOptions[0].textContent : "Все"));
+    parts.push("контент-менеджер: " + contentManagerButtonText(state.contentManagerIds, state.contentManagerNone));
     parts.push("менеджер: " + managerButtonText(state.managerIds, state.managerNone));
     parts.push("на Альмамеде: " + (state.site === "on" ? "Включён" : state.site === "off" ? "Выключен" : "Все"));
     parts.push("категории: " + categoryButtonText(state.categoryIds));
@@ -1445,25 +1561,38 @@
       function (el) { return Number(el.getAttribute("data-dg-cr-id")); }
     ).filter(function (n) { return n > 0; });
   }
+  var overlayFocus = null;
   function openOverlay(opts) {
     state.pending = opts;
     document.getElementById("dg-cr-overlay-title").textContent = opts.title || "Подтверждение";
     document.getElementById("dg-cr-overlay-text").textContent = opts.text || "";
     var note = document.getElementById("dg-cr-overlay-note");
     note.classList.toggle("d-none", !opts.note);
-    note.value = "";
+    note.value = opts.noteValue || "";
+    document.getElementById("dg-cr-overlay-replacement").classList.toggle("d-none", !opts.replacement);
+    document.getElementById("dg-cr-replacement-kind").value = opts.replacementKind || "none";
+    document.getElementById("dg-cr-replacement-url").value = opts.replacementUrl || "";
+    syncReplacementInput();
+    document.getElementById("dg-cr-overlay-error").textContent = "";
     note.placeholder = opts.notePlaceholder || "Комментарий";
+    note.maxLength = opts.noteMaxLength || 500;
     document.getElementById("dg-cr-overlay-ok").textContent = opts.okText || "Подтвердить";
     document.getElementById("dg-cr-overlay-cats").classList.toggle("d-none", !opts.categories);
     var box = document.getElementById("dg-cr-overlay");
     box.classList.remove("d-none");
     box.style.display = "flex";
+    box.setAttribute("aria-hidden", "false");
+    overlayFocus = document.activeElement;
+    document.getElementById(opts.replacement ? "dg-cr-replacement-kind" : opts.note ? "dg-cr-overlay-note" : "dg-cr-overlay-cancel").focus();
   }
   function closeOverlay(cancelled) {
+    if (cancelled && document.getElementById("dg-cr-overlay-ok").disabled) return;
     var pending = state.pending;
     state.pending = null;
     var box = document.getElementById("dg-cr-overlay");
     box.classList.add("d-none");
+    box.setAttribute("aria-hidden", "true");
+    if (overlayFocus && overlayFocus.isConnected) overlayFocus.focus();
     if (cancelled && pending && pending.onCancel) pending.onCancel();
   }
 
@@ -1526,25 +1655,30 @@
     return select;
   }
 
-  function applyDecision(row, decision, note, confirmStock, select) {
+  function applyDecision(row, decision, note, confirmStock, select, extra, callbacks) {
+    extra = extra || {};
+    callbacks = callbacks || {};
+    toast("info", "Записываем решение…");
     var finish = beginLog((decision ? "Решение «" + (DECISION[decision] || decision) + "»" : "Решение снято") + ": " + (row.sku || ("#" + row.id)));
     if (select) select.disabled = true;
     var body = { ids: [row.id], decision: decision, confirm_stock: confirmStock ? 1 : 0 };
     if (note) body.note = note;
-    post("/api/catalog-review/decide", body).then(function (x) {
+    Object.keys(extra).forEach(function (key) { body[key] = extra[key]; });
+    return post("/api/catalog-review/decide", body).then(function (x) {
       if (x.r.status === 409 && x.j.code === "STOCK_CONFIRM") {
         if (select) select.disabled = row.status === "done";
         finish("warning", escHtml(x.j.error || "Есть остаток"));
+        if (callbacks.beforeStock) callbacks.beforeStock();
         openOverlay({
           title: "На складе есть остаток",
           text: x.j.error,
           okText: "Всё равно выводить",
-          onCancel: function () { if (select) select.value = select.getAttribute("data-dg-cr-prev") || ""; },
-          run: function () { closeOverlay(); applyDecision(row, decision, note, true, select); }
+          onCancel: function () { if (select) select.value = select.getAttribute("data-dg-cr-prev") || ""; if (callbacks.failure) callbacks.failure("Подтверждение отменено. Решение не записано."); },
+          run: function () { closeOverlay(); return applyDecision(row, decision, note, true, select, extra, callbacks); }
         });
         return;
       }
-      if (!x.r.ok) throw new Error(x.j.error || "Ошибка решения");
+      if (!x.r.ok || x.j.success === false) throw new Error(x.j.error || "Ошибка решения");
       if (!Number(x.j.updated)) {
         var why = (x.j.skip_reasons && x.j.skip_reasons[0] && x.j.skip_reasons[0].reason) || "строка не изменилась";
         throw new Error(why);
@@ -1554,6 +1688,7 @@
       if (note) lines += "<br>Комментарий: " + escHtml(note);
       finish("success", lines);
       toast("success", decision ? "Решение: " + (DECISION[decision] || decision) : "Решение снято");
+      if (callbacks.success) callbacks.success();
       load();
     }).catch(function (e) {
       if (select) {
@@ -1562,19 +1697,20 @@
       }
       finish("danger", "Ошибка: " + escHtml(e.message));
       toast("danger", e.message);
+      if (callbacks.failure) callbacks.failure(e.message);
     });
   }
 
   function canDecideUi(row) {
     var me = state.me || {};
-    return !!(me.isAdmin || me.isContentHead || me.can_decide_any || Number(me.id) === Number(row.sales_user_id));
+    return !!(me.isAdmin || me.isContentHead || me.can_decide_any || (Number(me.id) > 0 && Number(me.id) === Number(row.sales_user_id)));
   }
   function isSales(row) {
     return canDecideUi(row);
   }
   function isContent(row) {
     var me = state.me || {};
-    return !!(me.isAdmin || me.isContentHead || me.can_decide_any || Number(me.id) === Number(row.content_user_id));
+    return !!(me.isAdmin || me.isContentHead || me.can_decide_any || (Number(me.id) > 0 && Number(me.id) === Number(row.content_user_id)));
   }
   function rowStatusText(row) {
     if (row.status === "with_content") return CONTENT_STATUS[row.content_status] || "Новая";
@@ -1584,9 +1720,9 @@
     return row.status || "—";
   }
   function contentStatusControl(row) {
-    if (row.status !== "with_content") {
+    if (row.decision !== "keep" || row.status !== "with_content") {
       var span = document.createElement("span");
-      span.textContent = rowStatusText(row);
+      span.textContent = row.decision === "keep" ? (CONTENT_STATUS[row.content_status] || "Не выбрано") : "—";
       return span;
     }
     var select = document.createElement("select");
@@ -1634,7 +1770,7 @@
     if (select.disabled) {
       select.title = "Решение ставит менеджер по продажам этой строки или руководитель контент-отдела";
     } else {
-      select.title = "«Оставить включенным» — включить на Альмамеде. «Оставить тек. состояние» — сайт не трогать. «Деактивировать» — выключить";
+      select.title = "Решение сохраняется только в Datagon. Для изменения CMS отдельно нажмите «Применить на сайте» и подтвердите действие.";
     }
     var blank = document.createElement("option");
     blank.value = "";
@@ -1656,32 +1792,237 @@
         applyDecision(row, "", "", false, select);
         return;
       }
-      if (next === "discontinued") {
-        var existing = String(row.decision_note || "").trim();
-        if (existing && row.decision === "discontinued") {
-          applyDecision(row, next, existing, false, select);
-          return;
-        }
-        openOverlay({
-          title: "Снят / аналог",
-          text: "Напишите, какой аналог поставить или что взять в работу. Комментарий останется у решения.",
-          okText: "Записать",
-          note: true,
-          notePlaceholder: "Какой аналог разместить или что взять в работу",
-          onCancel: function () { select.value = prev; },
-          run: function () {
-            var note = String(document.getElementById("dg-cr-overlay-note").value || "").trim();
-            if (!note) { toast("warning", "Напишите комментарий по аналогу"); return; }
-            closeOverlay();
-            applyDecision(row, next, note, false, select);
-          }
-        });
+      if (next === "discontinued" || next === "needs_review") {
+        openDecisionEditor(row, next, select, prev);
         return;
       }
       applyDecision(row, next, "", false, select);
     });
     return select;
   }
+
+  var CHECK_LABELS = { name: "Наименование (у нас / у конкурента)", sku: "Артикул / каталожный номер", brand: "Производитель / бренд", country: "Страна производства", dealmed: "Наличие аналога у Деалмед" };
+  var CHECK_STATUS = { unreviewed: "Не проверено", ok: "Совпадает", mismatch: "Не совпадает", na: "Не применимо" };
+  var COMMENT_SCOPES = { general: "Общий комментарий", review: "Требует дополнительной проверки", name: "Название", sku: "Артикул", brand: "Бренд", country: "Страна", dealmed: "Деалмед" };
+  function validHttpUrl(value) {
+    try { var url = new URL(String(value || "").trim()); return (url.protocol === "http:" || url.protocol === "https:") && !!url.hostname && !url.username && !url.password && String(value).trim().length <= 2048; }
+    catch (e) { return false; }
+  }
+  function syncReplacementInput() {
+    var input = document.getElementById("dg-cr-replacement-url");
+    input.disabled = document.getElementById("dg-cr-replacement-kind").value !== "url";
+    input.closest(".dg-cr-replacement-url-wrap").classList.toggle("d-none", input.disabled);
+  }
+  document.getElementById("dg-cr-replacement-kind").addEventListener("change", syncReplacementInput);
+  function openDecisionEditor(row, decision, select, prev, draft, error) {
+    draft = draft || {};
+    var isReplacement = decision === "discontinued";
+    openOverlay({
+      title: isReplacement ? "Снят / аналог" : "Требует дополнительной проверки",
+      text: isReplacement ? "Укажите, есть ли аналог. Ранее записанный комментарий останется в истории решения." : "Опишите, что нужно проверить. Комментарий будет добавлен в историю проверки.",
+      okText: "Записать решение",
+      replacement: isReplacement,
+      replacementKind: draft.kind || row.replacement_kind || "none",
+      replacementUrl: draft.url == null ? row.replacement_url || "" : draft.url,
+      note: !isReplacement,
+      noteValue: draft.note || "",
+      notePlaceholder: "Что нужно проверить (обязательно)",
+      onCancel: function () { if (select) select.value = prev; },
+      run: function () {
+        var kind = document.getElementById("dg-cr-replacement-kind").value;
+        var url = document.getElementById("dg-cr-replacement-url").value.trim();
+        var note = document.getElementById("dg-cr-overlay-note").value.trim();
+        var message = !isReplacement && !note ? "Напишите, что нужно проверить" : isReplacement && kind === "url" && !validHttpUrl(url) ? "Укажите корректную ссылку http:// или https://" : "";
+        document.getElementById("dg-cr-overlay-error").textContent = message;
+        if (message) { toast("warning", message); return; }
+        var values = { kind: kind, url: url, note: note };
+        return applyDecision(row, decision, isReplacement ? row.decision_note || "" : note, false, select,
+          isReplacement ? { replacement_kind: kind, replacement_url: kind === "url" ? url : "" } : {}, {
+            success: function () { closeOverlay(); },
+            beforeStock: function () { closeOverlay(); },
+            failure: function (message) {
+              openDecisionEditor(row, decision, select, prev, values, message);
+            }
+          });
+      }
+    });
+    if (error) document.getElementById("dg-cr-overlay-error").textContent = error;
+  }
+  function parseChecks(value) {
+    if (typeof value === "string") { try { value = JSON.parse(value); } catch (e) { value = {}; } }
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  }
+  function checksVisible(row) {
+    return row.decision === "keep" || row.decision === "deactivate";
+  }
+  function canWriteReview(row) {
+    return isSales(row) || isContent(row);
+  }
+  function commentButton(row, scope, label, accessibleLabel) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm btn-outline-secondary";
+    button.textContent = label || "+";
+    button.setAttribute("aria-label", accessibleLabel || "Комментарии: " + COMMENT_SCOPES[scope]);
+    button.disabled = !(scope === "dealmed" ? isSales(row) : canWriteReview(row));
+    button.setAttribute("data-dg-notify-start", "Загружаем комментарии…");
+    button.addEventListener("click", function () { openComments(row, scope, button); });
+    return button;
+  }
+  function renderChecks(host, row) {
+    if (!checksVisible(row)) { host.textContent = "—"; return; }
+    var checks = parseChecks(row.checks_json);
+    Object.keys(CHECK_LABELS).filter(function (key) { return row.decision === "deactivate" ? key === "dealmed" : key !== "dealmed"; }).forEach(function (key) {
+      var line = document.createElement("div");
+      line.className = "dg-cr-check mb-2";
+      var label = document.createElement("label");
+      label.className = "form-label small mb-1";
+      label.textContent = CHECK_LABELS[key];
+      var select = document.createElement("select");
+      select.id = "dg-cr-check-" + row.id + "-" + key;
+      label.htmlFor = select.id;
+      select.className = "form-select form-select-sm";
+      select.disabled = !(key === "dealmed" ? isSales(row) : canWriteReview(row));
+      Object.keys(CHECK_STATUS).forEach(function (status) {
+        var option = document.createElement("option");
+        option.value = status;
+        option.textContent = key === "name" && status === "ok" ? "Корректное название" : key === "name" && status === "mismatch" ? "Нужно исправить название" : key === "dealmed" && status === "ok" ? "Есть у Деалмед" : key === "dealmed" && status === "mismatch" ? "Нет у Деалмед" : CHECK_STATUS[status];
+        select.appendChild(option);
+      });
+      var current = checks[key] && typeof checks[key] === "object" ? checks[key].status : checks[key];
+      select.value = CHECK_STATUS[current] ? current : "unreviewed";
+      var saved = select.value;
+      select.addEventListener("change", function () {
+        var next = select.value;
+        select.disabled = true;
+        toast("info", "Сохраняем проверку: " + CHECK_LABELS[key] + "…");
+        requestJson("/api/catalog-review/" + row.id + "/checks", "PATCH", { key: key, status: next })
+          .then(function (result) {
+            row.checks_json = result.checks;
+            saved = next;
+            toast("success", "Проверка сохранена: " + CHECK_LABELS[key]);
+          }).catch(function (error) { select.value = saved; toast("danger", error.message); })
+          .finally(function () { select.disabled = !(key === "dealmed" ? isSales(row) : canWriteReview(row)); });
+      });
+      line.appendChild(label);
+      var controls = document.createElement("div");
+      controls.className = "d-flex align-items-center gap-1";
+      controls.appendChild(select);
+      controls.appendChild(commentButton(row, key));
+      line.appendChild(controls);
+      host.appendChild(line);
+    });
+  }
+  function requestJson(url, method, body) {
+    var options = { method: method || "GET", credentials: "same-origin" };
+    if (body !== undefined) { options.headers = { "Content-Type": "application/json" }; options.body = JSON.stringify(body); }
+    return fetch(url, options).then(function (response) {
+      return response.text().then(function (text) {
+        var result;
+        try { result = JSON.parse(text); } catch (e) { throw new Error("HTTP " + response.status + ": " + text.substring(0, 200)); }
+        if (!response.ok || result.success === false) throw new Error(result.error || "HTTP " + response.status);
+        return result;
+      });
+    });
+  }
+  var commentState = { row: null, scope: "general", token: 0, busy: false, opener: null };
+  function closeComments() {
+    if (commentState.busy) return;
+    document.getElementById("dg-cr-comments-overlay").classList.add("d-none");
+    document.getElementById("dg-cr-comments-overlay").setAttribute("aria-hidden", "true");
+    commentState.token += 1;
+    if (commentState.opener && commentState.opener.isConnected) commentState.opener.focus();
+  }
+  function loadComments() {
+    var token = ++commentState.token;
+    var row = commentState.row;
+    var scope = commentState.scope;
+    var history = document.getElementById("dg-cr-comments-history");
+    history.textContent = "Загрузка комментариев…";
+    return requestJson("/api/catalog-review/" + row.id + "/comments").then(function (result) {
+      if (token !== commentState.token) return;
+      history.replaceChildren();
+      var comments = (result.data || []).filter(function (item) { return scope === "general" || (item.scope || "general") === scope; });
+      if (!comments.length) history.textContent = "Комментариев пока нет.";
+      comments.forEach(function (item) {
+        var card = document.createElement("div");
+        card.className = "border-bottom pb-2 mb-2";
+        var meta = document.createElement("div");
+        meta.className = "small text-muted";
+        meta.textContent = (COMMENT_SCOPES[item.scope] || COMMENT_SCOPES.general) + " · " + (item.created_by_name || "—") + " · " + (window.DatagonFmt && window.DatagonFmt.formatDate ? window.DatagonFmt.formatDate(item.created_at) : "—") + (String(item.created_at || "").match(/[T ](\d{2}:\d{2})/) ? " " + String(item.created_at).match(/[T ](\d{2}:\d{2})/)[1] : "");
+        var text = document.createElement("div");
+        text.className = "dg-cr-comment-text";
+        text.textContent = item.body || "";
+        card.appendChild(meta);
+        card.appendChild(text);
+        history.appendChild(card);
+      });
+    }).catch(function (error) {
+      if (token !== commentState.token) return;
+      history.textContent = "Не удалось загрузить историю: " + error.message;
+      toast("danger", error.message);
+    });
+  }
+  function openComments(row, scope, opener) {
+    commentState.row = row;
+    commentState.scope = scope;
+    commentState.opener = opener;
+    var overlay = document.getElementById("dg-cr-comments-overlay");
+    overlay.classList.remove("d-none");
+    overlay.setAttribute("aria-hidden", "false");
+    document.getElementById("dg-cr-comments-title").textContent = (row.sku || "Товар") + " · " + COMMENT_SCOPES[scope];
+    document.getElementById("dg-cr-comments-error").textContent = "";
+    document.getElementById("dg-cr-comments-input").value = "";
+    document.getElementById("dg-cr-comments-input").disabled = !(scope === "dealmed" ? isSales(row) : canWriteReview(row));
+    document.getElementById("dg-cr-comments-add").disabled = !(scope === "dealmed" ? isSales(row) : canWriteReview(row));
+    document.getElementById("dg-cr-comments-readonly").classList.toggle("d-none", canWriteReview(row));
+    document.getElementById("dg-cr-comments-close").focus();
+    loadComments();
+  }
+  document.getElementById("dg-cr-comments-close").addEventListener("click", closeComments);
+  document.getElementById("dg-cr-comments-backdrop").addEventListener("click", closeComments);
+  document.getElementById("dg-cr-comments-reload").addEventListener("click", loadComments);
+  document.getElementById("dg-cr-comments-add").addEventListener("click", function () {
+    var input = document.getElementById("dg-cr-comments-input");
+    var body = input.value.trim();
+    var errorBox = document.getElementById("dg-cr-comments-error");
+    if (!body) { errorBox.textContent = "Напишите комментарий"; input.focus(); return; }
+    if (commentState.busy || !(commentState.scope === "dealmed" ? isSales(commentState.row) : canWriteReview(commentState.row))) return;
+    var row = commentState.row;
+    var scope = commentState.scope;
+    var button = this;
+    commentState.busy = true;
+    button.disabled = true;
+    input.disabled = true;
+    document.getElementById("dg-cr-comments-close").disabled = true;
+    errorBox.textContent = "Сохраняем комментарий…";
+    requestJson("/api/catalog-review/" + row.id + "/comments", "POST", { body: body, scope: scope })
+      .then(function () {
+        input.value = "";
+        errorBox.textContent = "";
+        toast("success", "Комментарий добавлен");
+        load();
+        return loadComments();
+      }).catch(function (error) { errorBox.textContent = error.message; toast("danger", error.message); })
+      .finally(function () {
+        commentState.busy = false;
+        button.disabled = !(scope === "dealmed" ? isSales(row) : canWriteReview(row));
+        input.disabled = !(scope === "dealmed" ? isSales(row) : canWriteReview(row));
+        document.getElementById("dg-cr-comments-close").disabled = false;
+      });
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Tab") return;
+    var comments = document.getElementById("dg-cr-comments-overlay");
+    var confirm = document.getElementById("dg-cr-overlay");
+    var box = !comments.classList.contains("d-none") ? comments : !confirm.classList.contains("d-none") ? confirm : null;
+    if (!box) return;
+    var controls = Array.prototype.filter.call(box.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]"), function (el) { return el.getClientRects().length > 0; });
+    if (!controls.length) return;
+    var first = controls[0], last = controls[controls.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
 
   function productHref(row) {
     var raw = String(row.source_url || "").trim();
@@ -1710,13 +2051,46 @@
       return "";
     }
   }
+  function canApplySite(row) {
+    return row.status === "with_content" && (isSales(row) || isContent(row)) &&
+      ["keep", "discontinued", "not_supplied", "deactivate"].indexOf(row.decision) !== -1;
+  }
+  function appendSiteAction(host, row) {
+    if (["keep", "discontinued", "not_supplied", "deactivate"].indexOf(row.decision) === -1) return;
+    if (row.status === "done") {
+      var done = document.createElement("div");
+      done.className = "small text-muted mt-2";
+      done.textContent = row.applied_at ? "Применено на сайте" : "Строка закрыта";
+      host.appendChild(done);
+      return;
+    }
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm btn-outline-danger mt-2";
+    button.textContent = "Применить на сайте";
+    button.disabled = !canApplySite(row);
+    button.setAttribute("data-dg-notify-start", "Подтверждение изменения на сайте…");
+    button.addEventListener("click", function () {
+      if (!canApplySite(row)) return;
+      var consequence = row.decision === "keep" ? "Карточка будет включена на Альмамеде, отметки снятия будут очищены." :
+        row.decision === "deactivate" || (row.decision === "discontinued" && row.replacement_kind === "none") ? "Карточка будет выключена на Альмамеде." :
+        row.decision === "not_supplied" ? "В CMS будет записана отметка «Не поставляется»." : "В CMS будет записана отметка «Снят / аналог».";
+      openOverlay({
+        title: "Применить решение на сайте?",
+        text: (row.sku || "Товар") + ": «" + DECISION[row.decision] + "». " + consequence + " Это отдельная запись в CMS.",
+        okText: "Применить на сайте",
+        run: function () { closeOverlay(); return runApply([row.id], false, button); }
+      });
+    });
+    host.appendChild(button);
+  }
   function render(rows) {
     var tb = document.getElementById("dg-cr-tbody");
     tb.replaceChildren();
     if (!rows.length) {
       var tr = document.createElement("tr");
       var td = document.createElement("td");
-      td.colSpan = 6;
+      td.colSpan = 10;
       td.className = "text-muted";
       td.textContent = "В очереди нет строк по этому фильтру.";
       tr.appendChild(td);
@@ -1771,56 +2145,38 @@
       var tdDec = document.createElement("td");
       tdDec.appendChild(decisionSelect(row));
       attachFieldLog(tdDec, row, "decision");
-      if (row.decision === "discontinued" && row.status !== "done") {
-        var analog = document.createElement("input");
-        analog.type = "text";
-        analog.className = "form-control form-control-sm mt-1";
-        analog.placeholder = "Куда разместить аналог или что взять в работу";
-        analog.value = row.decision_note || "";
-        analog.readOnly = !isSales(row);
-        analog.setAttribute("data-dg-cr-prev", analog.value);
-        analog.addEventListener("keydown", function (ev) {
-          if (ev.key === "Enter") { ev.preventDefault(); analog.blur(); }
+      appendSiteAction(tdDec, row);
+      if (row.decision === "discontinued") {
+        var replacement = document.createElement("div");
+        replacement.className = "small mt-1";
+        replacement.textContent = row.replacement_kind === "url" ? "Ссылка на аналог" : row.replacement_kind === "none" ? "Убрать товар, аналога нет" : "Аналог: старое решение";
+        if (row.replacement_kind === "url" && validHttpUrl(row.replacement_url)) {
+          var replacementLink = document.createElement("a");
+          replacementLink.href = row.replacement_url;
+          replacementLink.target = "_blank";
+          replacementLink.rel = "noopener noreferrer";
+          replacementLink.textContent = row.replacement_url;
+          replacement.appendChild(document.createElement("br"));
+          replacement.appendChild(replacementLink);
+        }
+        tdDec.appendChild(replacement);
+        var editReplacement = document.createElement("button");
+        editReplacement.type = "button";
+        editReplacement.className = "btn btn-sm btn-outline-secondary mt-1";
+        editReplacement.textContent = "Изменить аналог";
+        editReplacement.disabled = !isSales(row);
+        editReplacement.addEventListener("click", function () {
+          openDecisionEditor(row, "discontinued", tdDec.querySelector("select"), row.decision);
         });
-        analog.addEventListener("blur", function () {
-          if (analog.readOnly) return;
-          var next = String(analog.value || "").trim();
-          var prev = analog.getAttribute("data-dg-cr-prev") || "";
-          if (next === prev) return;
-          if (!next) {
-            analog.value = prev;
-            toast("warning", "Комментарий по аналогу нужен: куда разместить или что взять в работу");
-            return;
-          }
-          var finish = beginLog("Комментарий к аналогу " + (row.sku || ("#" + row.id)));
-          analog.disabled = true;
-          post("/api/catalog-review/decide", { ids: [row.id], decision: "discontinued", note: next }).then(function (x) {
-            analog.disabled = false;
-            if (!x.r.ok) throw new Error(x.j.error || "Комментарий не записался");
-            if (!x.j.updated) throw new Error("Комментарий не записался: строка уже закрыта или не ваша");
-            analog.value = next;
-            analog.setAttribute("data-dg-cr-prev", next);
-            finish("success", "Записано: " + fmtInt(x.j.updated) + "<br>Комментарий: " + escHtml(next));
-            toast("success", "Комментарий записан");
-          }).catch(function (e) {
-            analog.disabled = false;
-            analog.value = prev;
-            finish("danger", "Ошибка: " + escHtml(e.message));
-            toast("danger", e.message);
-          });
-        });
-        tdDec.appendChild(analog);
-      } else if (row.decision === "discontinued" && row.decision_note) {
-        var n1 = document.createElement("div");
-        n1.className = "small text-muted";
-        n1.textContent = "Аналог: " + row.decision_note;
-        tdDec.appendChild(n1);
-      } else if (row.decision_note) {
+        tdDec.appendChild(editReplacement);
+      }
+      if (row.decision_note) {
         var n0 = document.createElement("div");
-        n0.className = "small text-muted";
+        n0.className = "small text-muted dg-cr-comment-text";
         n0.textContent = row.decision_note;
         tdDec.appendChild(n0);
       }
+      if (row.decision === "needs_review") tdDec.appendChild(commentButton(row, "review", "Комментарии проверки +"));
       if (row.content_note) {
         var n2 = document.createElement("div");
         n2.className = "small";
@@ -1831,7 +2187,39 @@
       var tdS = document.createElement("td");
       tdS.appendChild(personSelect(people.sales, row.sales_user_id, row, "sales"));
       attachFieldLog(tdS, row, "sales_user_id");
-      [tdCat, tdP, tdPrice, tdStock, tdDec, tdS].forEach(function (td) { tr.appendChild(td); });
+      var tdContent = document.createElement("td");
+      if (row.decision === "keep") tdContent.appendChild(personSelect(people.content, row.content_user_id, row, "content"));
+      else tdContent.textContent = "—";
+      attachFieldLog(tdContent, row, "content_user_id");
+      var tdContentStatus = document.createElement("td");
+      tdContentStatus.appendChild(contentStatusControl(row));
+      attachFieldLog(tdContentStatus, row, "content_status");
+      var tdComments = document.createElement("td");
+      (row.comments || []).forEach(function (item) {
+        var entry = document.createElement("div");
+        entry.className = "border-bottom pb-2 mb-2";
+        var text = document.createElement("div");
+        text.className = "dg-cr-comment-text";
+        text.textContent = item.body || "";
+        var meta = document.createElement("div");
+        meta.className = "small text-muted";
+        var stamp = String(item.created_at || "");
+        var time = stamp.match(/[T ](\d{2}:\d{2})/);
+        meta.textContent = (item.created_by_name || "—") + " · " + (window.DatagonFmt ? window.DatagonFmt.formatDate(stamp) : "—") + (time ? " " + time[1] : "") + (item.scope && item.scope !== "general" ? " · " + (COMMENT_SCOPES[item.scope] || item.scope) : "");
+        entry.appendChild(text);
+        entry.appendChild(meta);
+        tdComments.appendChild(entry);
+      });
+      tdComments.appendChild(commentButton(row, "general", "+", "Комментарии к товару"));
+      if (Number(row.comments_count) > 0) {
+        var commentCount = document.createElement("div");
+        commentCount.className = "small text-muted mt-1";
+        commentCount.textContent = "Комментариев: " + fmtInt(row.comments_count);
+        tdComments.appendChild(commentCount);
+      }
+      var tdChecks = document.createElement("td");
+      renderChecks(tdChecks, row);
+      [tdCat, tdP, tdPrice, tdStock, tdDec, tdComments, tdChecks, tdS, tdContent, tdContentStatus].forEach(function (td) { tr.appendChild(td); });
       tb.appendChild(tr);
     });
   }
@@ -1858,6 +2246,10 @@
     if (state.categoryIds && state.categoryIds.length && state.categoryOptions.length && state.categoryIds.length < state.categoryOptions.length) {
       params.set("category", state.categoryIds.join(","));
     }
+    if (state.contentStatuses.length) params.set("content_status", state.contentStatuses.join(","));
+    var contentMgr = state.contentManagerIds.map(String);
+    if (state.contentManagerNone) contentMgr.push("none");
+    if (contentMgr.length) params.set("content_manager", contentMgr.join(","));
     var mgr = managerParamValue();
     if (mgr) params.set("manager", mgr);
     fetch("/api/catalog-review?" + params.toString(), { credentials: "same-origin" })
@@ -1890,13 +2282,14 @@
     }).then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); });
   }
 
-  function runDecide(decision, confirmStock, note) {
+  function runDecide(decision, confirmStock, note, extra) {
     var ids = selectedIds();
     if (!ids.length) { toast("warning", "Отметьте строки"); return; }
     var title = "Решение «" + (DECISION[decision] || decision) + "»";
     var finish = beginLog(title);
     var body = { ids: ids, decision: decision, confirm_stock: confirmStock ? 1 : 0 };
     if (note) body.note = note;
+    Object.keys(extra || {}).forEach(function (key) { body[key] = extra[key]; });
     post("/api/catalog-review/decide", body)
       .then(function (x) {
         if (x.r.status === 409 && x.j.code === "STOCK_CONFIRM") {
@@ -1905,7 +2298,7 @@
             title: "На складе есть остаток",
             text: x.j.error,
             okText: "Всё равно выводить",
-            run: function () { closeOverlay(); runDecide(decision, true, note); }
+            run: function () { closeOverlay(); runDecide(decision, true, note, extra); }
           });
           return;
         }
@@ -1926,39 +2319,45 @@
       });
   }
 
-  function runApply(ids, confirmStock) {
+  function runApply(ids, confirmStock, button) {
     if (!ids || !ids.length) return;
-    var finish = beginLog("Сделано на сайте");
-    post("/api/catalog-review/apply", { ids: ids, confirm: true, confirm_stock: confirmStock ? 1 : 0 })
+    var finish = beginLog("Применение решения на сайте");
+    toast("info", "Записываем изменения в CMS…");
+    if (button) button.disabled = true;
+    return post("/api/catalog-review/apply", { ids: ids, confirm: true, confirm_stock: confirmStock ? 1 : 0 })
       .then(function (x) {
         if (x.r.status === 409 && x.j.code === "STOCK_CONFIRM") {
           finish("warning", escHtml(x.j.error || "Есть остаток"));
           openOverlay({
-            title: "Выключить товары с остатком",
-            text: x.j.error,
-            okText: "Выключить",
-            run: function () { closeOverlay(); runApply(ids, true); }
+            title: "Выключить товары с остатком?",
+            text: x.j.error || "На складе есть остаток. Подтвердите выключение на сайте.",
+            okText: "Всё равно выключить",
+            run: function () { closeOverlay(); return runApply(ids, true, button); }
           });
           return;
         }
-        if (!x.r.ok) throw new Error(x.j.error || "Ошибка проведения");
-        var lines = "Отмечено: " + fmtInt(ids.length) + "<br>Проведено на сайт: " + fmtInt(x.j.applied);
+        if (!x.r.ok || x.j.success === false) throw new Error(x.j.error || "Ошибка применения на сайте");
+        var applied = Number(x.j.applied || 0);
         var errs = x.j.errors || [];
-        if (errs.length) {
-          lines += "<br>Ошибок: " + fmtInt(errs.length);
-          errs.slice(0, 20).forEach(function (er) {
-            lines += "<br>• " + escHtml(er.sku || er.id || "?") + " — " + escHtml(er.error || "ошибка");
-          });
-        }
-        finish(errs.length ? "warning" : "success", lines);
-        var msg = "Проведено на сайт: " + fmtInt(x.j.applied);
-        if (errs.length) msg += ". Ошибок: " + errs.length;
-        toast(errs.length ? "warning" : "success", msg);
+        var skipped = Number(x.j.skipped || 0);
+        var lines = "К применению: " + fmtInt(ids.length) + "<br>Применено на сайт: " + fmtInt(applied) +
+          "; пропущено: " + fmtInt(skipped) + "; ошибок: " + fmtInt(errs.length);
+        errs.slice(0, 20).forEach(function (er) {
+          lines += "<br>• " + escHtml(er.sku || er.id || "?") + " — " + escHtml(er.error || "ошибка");
+        });
+        (x.j.skip_reasons || []).slice(0, 20).forEach(function (item) {
+          lines += "<br>• " + escHtml(item.sku || item.id || "?") + " — " + escHtml(item.reason || "пропущено");
+        });
+        var type = errs.length ? "danger" : !applied || skipped ? "warning" : "success";
+        finish(type, lines);
+        toast(type, "Применено на сайт: " + fmtInt(applied) + "; пропущено: " + fmtInt(skipped) + "; ошибок: " + fmtInt(errs.length));
         load();
       })
       .catch(function (e) {
         finish("danger", "Ошибка: " + escHtml(e.message));
         toast("danger", e.message);
+      }).finally(function () {
+        if (button && button.isConnected) button.disabled = false;
       });
   }
 
@@ -2055,6 +2454,7 @@
   });
   document.addEventListener("keydown", function (ev) {
     if (ev.key !== "Escape") return;
+    if (!document.getElementById("dg-cr-comments-overlay").classList.contains("d-none")) { closeComments(); return; }
     var logBox = document.getElementById("dg-cr-log-overlay");
     if (logBox && !logBox.classList.contains("d-none")) {
       closeCrLog();
@@ -2063,7 +2463,13 @@
     closeOverlay(true);
   });
   document.getElementById("dg-cr-overlay-ok").addEventListener("click", function () {
-    if (state.pending && state.pending.run) state.pending.run();
+    if (!state.pending || !state.pending.run) return;
+    var btn = this;
+    var result = state.pending.run();
+    if (result && typeof result.then === "function") {
+      btn.disabled = true;
+      result.finally(function () { btn.disabled = false; });
+    }
   });
 
   document.querySelectorAll("[data-dg-cr-lane]").forEach(function (btn) {
@@ -2374,6 +2780,87 @@
     loadCrLog();
   }
 
+  function normalizeContentFilters(values) {
+    return values.map(function (value) { return value === "new" || value === "working" ? "none" : value; })
+      .filter(function (value, index, list) { return CONTENT_FILTER[value] && list.indexOf(value) === index; });
+  }
+  function readDraftContentStatuses() {
+    return Array.prototype.map.call(document.querySelectorAll("#dg-cr-content-status-list input:checked"), function (el) { return el.value; });
+  }
+  function contentFilterText(values) {
+    return values.length ? values.map(function (value) { return CONTENT_FILTER[value]; }).join(", ") : "Все";
+  }
+  function paintContentFilter() {
+    var draft = readDraftContentStatuses();
+    document.getElementById("dg-cr-content-status-label").textContent = contentFilterText(draft);
+    var managerDraft = readDraftContentManagers();
+    var dirty = draft.slice().sort().join(",") !== state.contentStatuses.slice().sort().join(",") ||
+      managerDraft.ids.slice().sort().join(",") !== state.contentManagerIds.slice().sort().join(",") || managerDraft.none !== state.contentManagerNone;
+    document.getElementById("dg-cr-apply").textContent = dirty ? "Применить •" : "Применить";
+  }
+  function filterContentOptions() {
+    var query = document.getElementById("dg-cr-content-status-q").value.trim().toLocaleLowerCase("ru");
+    document.querySelectorAll("#dg-cr-content-status-list label").forEach(function (label) {
+      label.classList.toggle("d-none", label.textContent.toLocaleLowerCase("ru").indexOf(query) < 0);
+    });
+  }
+  function buildContentFilter(selected) {
+    var list = document.getElementById("dg-cr-content-status-list");
+    list.replaceChildren();
+    Object.keys(CONTENT_FILTER).forEach(function (key) {
+      var label = document.createElement("label");
+      label.className = "d-flex align-items-center gap-2 mb-1";
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "form-check-input m-0";
+      cb.value = key;
+      cb.checked = selected.indexOf(key) !== -1;
+      cb.addEventListener("change", paintContentFilter);
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(CONTENT_FILTER[key]));
+      list.appendChild(label);
+    });
+    paintContentFilter();
+    filterContentOptions();
+  }
+  document.getElementById("dg-cr-content-status-q").addEventListener("input", filterContentOptions);
+  document.getElementById("dg-cr-content-status-q").addEventListener("keydown", function (ev) {
+    ev.stopPropagation();
+    if (ev.key === "Enter") { ev.preventDefault(); document.getElementById("dg-cr-apply").click(); }
+    if (ev.key === "Escape") { this.value = ""; filterContentOptions(); }
+  });
+  function filterDecisionOptions() {
+    var query = String(document.getElementById("dg-cr-decision-q").value || "").trim().toLocaleLowerCase("ru");
+    document.querySelectorAll("#dg-cr-decision-list label").forEach(function (label) {
+      label.classList.toggle("d-none", label.textContent.toLocaleLowerCase("ru").indexOf(query) < 0);
+    });
+  }
+  document.getElementById("dg-cr-decision-q").addEventListener("input", filterDecisionOptions);
+  document.getElementById("dg-cr-decision-q").addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") { ev.preventDefault(); document.getElementById("dg-cr-apply").click(); }
+    if (ev.key === "Escape") { this.value = ""; filterDecisionOptions(); }
+  });
+  document.getElementById("dg-cr-unreviewed").addEventListener("click", function () {
+    document.getElementById("dg-cr-mine").value = "mine";
+    document.getElementById("dg-cr-search").value = "";
+    document.getElementById("dg-cr-site").value = "all";
+    document.getElementById("dg-cr-decision-q").value = "";
+    state.contentManagerIds = [];
+    state.contentManagerNone = false;
+    document.getElementById("dg-cr-content-manager-q").value = "";
+    buildContentManagerFilter();
+    state.contentStatuses = [];
+    document.getElementById("dg-cr-content-status-q").value = "";
+    buildContentFilter([]);
+    state.managerIds = [];
+    state.managerNone = false;
+    state.categoryIds = [];
+    document.querySelectorAll("#dg-cr-manager-list input:checked, #dg-cr-queue-cat-list input:checked").forEach(function (cb) { cb.checked = false; });
+    buildDecisionFilter(["none"]);
+    paintCategoryButton();
+    paintManagerButton();
+    document.getElementById("dg-cr-apply").click();
+  });
   function decisionButtonText(ids) {
     var list = (ids || []).filter(function (id) { return DECISION_FILTER[id]; });
     if (!list.length || list.length === Object.keys(DECISION_FILTER).length) return "Все";
@@ -2413,6 +2900,7 @@
       list.appendChild(label);
     });
     paintDecisionButton();
+    filterDecisionOptions();
   }
   function categoryButtonText(ids) {
     var list = ids || [];
@@ -2528,6 +3016,72 @@
     });
     paintManagerButton();
   }
+  function contentManagerButtonText(ids, includeNone) {
+    var list = ids || [];
+    var people = (state.people && state.people.content) || [];
+    var names = [];
+    if (includeNone) names.push("Без контент-менеджера");
+    list.forEach(function (id) {
+      var found = people.filter(function (p) { return Number(p.id) === Number(id); })[0];
+      names.push(found ? (found.label || found.username || ("#" + id)) : ("#" + id));
+    });
+    if (!names.length) return "Все";
+    if (names.length === 1) return names[0];
+    return names[0] + " и ещё " + (names.length - 1);
+  }
+  function readDraftContentManagers() {
+    var ids = [];
+    var none = false;
+    document.querySelectorAll("#dg-cr-content-manager-list input[type=checkbox]").forEach(function (el) {
+      if (!el.checked) return;
+      if (el.value === "none") none = true;
+      else {
+        var n = Number(el.value);
+        if (n > 0) ids.push(n);
+      }
+    });
+    return { ids: ids, none: none };
+  }
+  function paintContentManagerButton() {
+    var label = document.getElementById("dg-cr-content-manager-label");
+    if (!label) return;
+    var draft = document.querySelector("#dg-cr-content-manager-list input")
+      ? readDraftContentManagers()
+      : { ids: state.contentManagerIds || [], none: !!state.contentManagerNone };
+    label.textContent = contentManagerButtonText(draft.ids, draft.none);
+    paintContentFilter();
+  }
+  function buildContentManagerFilter() {
+    var list = document.getElementById("dg-cr-content-manager-list");
+    if (!list) return;
+    var chosen = {};
+    (state.contentManagerIds || []).forEach(function (id) { chosen[String(id)] = true; });
+    var rows = ((state.people && state.people.content) || []).slice().sort(function (a, b) {
+      return String(a.label || a.username || "").localeCompare(String(b.label || b.username || ""), "ru");
+    });
+    list.replaceChildren();
+    function addRow(value, title, checked) {
+      var label = document.createElement("label");
+      label.className = "d-flex align-items-start gap-2 mb-1";
+      label.setAttribute("data-dg-cr-content-manager-name", String(title || "").toLowerCase());
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "form-check-input mt-1";
+      cb.value = String(value);
+      cb.checked = !!checked;
+      cb.addEventListener("change", paintContentManagerButton);
+      var text = document.createElement("span");
+      text.textContent = title;
+      label.appendChild(cb);
+      label.appendChild(text);
+      list.appendChild(label);
+    }
+    addRow("none", "Без контент-менеджера", !!state.contentManagerNone);
+    rows.forEach(function (p) {
+      addRow(p.id, p.label || p.username || ("#" + p.id), !!chosen[String(p.id)]);
+    });
+    paintContentManagerButton();
+  }
   function scheduleSyncUrl() {
     if (urlSyncTimer) clearTimeout(urlSyncTimer);
     urlSyncTimer = setTimeout(syncUrlFromState, 80);
@@ -2545,6 +3099,10 @@
     if (state.categoryIds && state.categoryIds.length && state.categoryOptions.length && state.categoryIds.length < state.categoryOptions.length) {
       params.set("category", state.categoryIds.join(","));
     }
+    if (state.contentStatuses.length) params.set("content_status", state.contentStatuses.join(","));
+    var contentMgr = state.contentManagerIds.map(String);
+    if (state.contentManagerNone) contentMgr.push("none");
+    if (contentMgr.length) params.set("content_manager", contentMgr.join(","));
     var mgr = managerParamValue();
     if (mgr) params.set("manager", mgr);
     if (state.page > 1) params.set("page", String(state.page));
@@ -2560,9 +3118,10 @@
     var p = new URLSearchParams(location.search || "");
     var has =
       p.has("search") || p.has("decision") || p.has("site") || p.has("mine") ||
-      p.has("category") || p.has("manager") || p.has("page") || p.has("limit");
+      p.has("content_manager") || p.has("content_status") || p.has("category") || p.has("manager") || p.has("page") || p.has("limit");
     if (!has) return null;
     var out = {};
+    out.contentStatuses = normalizeContentFilters(String(p.get("content_status") || "").split(","));
     out.search = String(p.get("search") || "").trim();
     out.decisions = String(p.get("decision") || "")
       .split(",")
@@ -2577,6 +3136,9 @@
       .map(function (x) { return Number(x); })
       .filter(function (id) { return id > 0; });
     var mgrParts = String(p.get("manager") || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+    var contentParts = String(p.get("content_manager") || "").split(",");
+    out.contentManagerNone = contentParts.indexOf("none") !== -1;
+    out.contentManagerIds = contentParts.map(Number).filter(function (id) { return id > 0; });
     out.managerNone = mgrParts.indexOf("none") !== -1;
     out.managerIds = mgrParts
       .filter(function (x) { return x !== "none"; })
@@ -2588,6 +3150,8 @@
     return out;
   }
   function commitStatuses() {
+    state.contentStatuses = readDraftContentStatuses();
+    paintContentFilter();
     state.decisions = readDraftDecisions();
     var site = document.getElementById("dg-cr-site");
     state.site = site && (site.value === "on" || site.value === "off") ? site.value : "all";
@@ -2597,13 +3161,22 @@
       state.managerIds = mgr.ids;
       state.managerNone = mgr.none;
     }
+    if (document.querySelector("#dg-cr-content-manager-list input")) {
+      var contentMgr = readDraftContentManagers();
+      state.contentManagerIds = contentMgr.ids;
+      state.contentManagerNone = contentMgr.none;
+    }
+    paintContentFilter();
     if (window.DatagonFilters) {
       var prev = window.DatagonFilters.load("catalog-review") || {};
+      prev.contentStatuses = state.contentStatuses;
       prev.decisions = state.decisions;
       prev.site = state.site;
       prev.categoryIds = state.categoryIds;
       prev.managerIds = state.managerIds;
       prev.managerNone = state.managerNone;
+      prev.contentManagerIds = state.contentManagerIds;
+      prev.contentManagerNone = state.contentManagerNone;
       var mineEl = document.getElementById("dg-cr-mine");
       prev.mine = mineEl ? mineEl.value : "all";
       var searchEl = document.getElementById("dg-cr-search");
@@ -2616,6 +3189,8 @@
     var fromUrl = readFiltersFromUrl();
     var saved = window.DatagonFilters ? window.DatagonFilters.load("catalog-review") : null;
     var src = fromUrl || saved || {};
+    state.contentStatuses = normalizeContentFilters(src.contentStatuses || []);
+    buildContentFilter(state.contentStatuses);
     state.decisions = (Array.isArray(src.decisions) ? src.decisions : []).filter(function (id) { return DECISION_FILTER[id]; });
     state.site = src.site === "on" || src.site === "off" ? src.site : "all";
     state.categoryIds = Array.isArray(src.categoryIds)
@@ -2625,6 +3200,8 @@
       ? src.managerIds.map(function (id) { return Number(id); }).filter(function (id) { return id > 0; })
       : [];
     state.managerNone = !!src.managerNone;
+    state.contentManagerIds = (src.contentManagerIds || []).map(Number).filter(function (id) { return id > 0; });
+    state.contentManagerNone = !!src.contentManagerNone;
     if (fromUrl) {
       state.page = fromUrl.page || 1;
       state.limit = fromUrl.limit || 100;
@@ -2669,6 +3246,22 @@
       });
     });
   })();
+  (function bindContentManagerSearch() {
+    var q = document.getElementById("dg-cr-content-manager-q");
+    if (!q) return;
+    q.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    q.addEventListener("keydown", function (ev) {
+      ev.stopPropagation();
+      if (ev.key === "Enter") ev.preventDefault();
+    });
+    q.addEventListener("input", function () {
+      var needle = String(this.value || "").trim().toLowerCase();
+      document.querySelectorAll("#dg-cr-content-manager-list label").forEach(function (row) {
+        var name = row.getAttribute("data-dg-cr-content-manager-name") || "";
+        row.classList.toggle("d-none", !!(needle && name.indexOf(needle) === -1));
+      });
+    });
+  })();
 
   document.getElementById("dg-cr-log-close").addEventListener("click", closeCrLog);
   document.getElementById("dg-cr-log-backdrop").addEventListener("click", closeCrLog);
@@ -2696,6 +3289,7 @@
 
   loadPeople().then(function () {
     buildManagerFilter();
+    buildContentManagerFilter();
     return loadOwners();
   }).then(load);
 })();

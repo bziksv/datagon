@@ -76,4 +76,39 @@
   body[data-dg-active-nav="catalog-review"] .dg-cr-balance-bar.is-zero {
     width: 0;
   }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check { min-width: 15rem; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check select { min-width: 0; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-comments-body { overflow-y: auto; }
+  /* Keep working controls readable; wide content scrolls inside the existing wrapper. */
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table { min-width: 1740px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th {
+    padding: 12px; background: #f8f9fa; color: #495057; white-space: nowrap;
+    border-bottom: 1px solid #dee2e6; user-select: text;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table td {
+    padding: 16px 12px; vertical-align: top; border-bottom: 1px solid #e9ecef;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(1) { min-width: 130px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(2) { min-width: 280px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(3) { min-width: 110px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table td:nth-child(3),
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table td:nth-child(4) {
+    white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(5) { min-width: 230px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(6) { min-width: 240px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(7) { min-width: 300px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(8),
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(9) { min-width: 210px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table th:nth-child(10) { min-width: 160px; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table td:nth-child(2) a {
+    display: inline-block; margin: 4px 0; line-height: 1.5;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check {
+    padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid #edf0f2;
+  }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check:last-child { border-bottom: 0; margin-bottom: 0; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-check label { color: #495057; line-height: 1.4; }
+  body[data-dg-active-nav="catalog-review"] .dg-cr-review-table .dg-cr-comment-text { line-height: 1.5; }
 </style>
