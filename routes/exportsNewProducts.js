@@ -19,6 +19,8 @@
 
 const express = require('express');
 const markets = require('../lib/dgNewProductsMarkets');
+const { marketplaceListFilter } = require('../lib/dgNewProductsListFilter');
+const { getNewProductsSyncMeta } = require('../lib/dgNewProductsSyncRevision');
 const crmPrime = require('../lib/crmPrimeTimesheets');
 const crmNotify = require('../lib/dgNpCrmNotify');
 const { assertActorPageAccess } = require('../lib/datagonPageRegistry');
@@ -604,6 +606,7 @@ module.exports = function exportsNewProductsRouterFactory(db, config, appSetting
             await ensureSchema(db);
             res.json({
                 success: true,
+                sync_script: getNewProductsSyncMeta(),
                 channels: [
                     { key: 'almamed', label: 'Альмамед' },
                     { key: 'marketplaces', label: 'Размещение на маркеты' },
@@ -1432,11 +1435,13 @@ module.exports = function exportsNewProductsRouterFactory(db, config, appSetting
             const params = [channel];
             const WIP_SQL = `status IN ('new','not_added','in_progress','revision','review')`;
 
-            if (status && STATUSES.has(status)) {
+            const marketFilter = channel === 'marketplaces'
+                ? marketplaceListFilter({ status, wipOnly, staleDays }) : null;
+            if (marketFilter) {
+                where.push(marketFilter.sql);
+            } else if (status && STATUSES.has(status)) {
                 where.push('status = ?');
                 params.push(status);
-            } else if (channel === 'marketplaces') {
-                where.push("status <> 'removed'");
             } else {
                 // переданные в МС и удалённые не показываем в очереди Альмамед
                 where.push("status <> 'transferred'");
@@ -1446,7 +1451,7 @@ module.exports = function exportsNewProductsRouterFactory(db, config, appSetting
                     where.push("status <> 'verified'");
                 }
             }
-            if ((wipOnly || staleDays > 0) && !(status && STATUSES.has(status))) {
+            if (!marketFilter && (wipOnly || staleDays > 0) && !(status && STATUSES.has(status))) {
                 where.push(WIP_SQL);
             }
             if (staleDays > 0) {
@@ -1557,12 +1562,14 @@ module.exports = function exportsNewProductsRouterFactory(db, config, appSetting
                         offset,
                         channel,
                         incomplete_count: 0,
+                        sync_script: getNewProductsSyncMeta(),
                         required_fields: channel === 'marketplaces' ? markets.MARKETS_REQUIRED : REQUIRED_KEYS,
                         can_edit_huckster: actorCanEditHuckster(req.datagonActor),
                         can_set_verified: actorCanSetVerified(req.datagonActor),
                         applied_filters: {
+                            ...(marketFilter ? marketFilter.summary : {}),
                             search,
-                            status: status || '',
+                            status: marketFilter ? marketFilter.summary.status : status || '',
                             priority: priority || '',
                             brand,
                             responsible,
@@ -1602,6 +1609,9 @@ module.exports = function exportsNewProductsRouterFactory(db, config, appSetting
 
             const mapped = (rows || []).map(mapRow);
             await markets.attachKitsToMapped(db, mapped);
+            if (marketFilter) {
+                for (const row of mapped) row.kits = row.kits.filter(marketFilter.matchesKit);
+            }
             await markets.attachCrossChannelLinks(db, mapped);
             await markets.attachPresenceBadges(db, mapped);
             await markets.stampAlmamedAddedAtFromPresence(db, mapped);
@@ -1626,12 +1636,14 @@ module.exports = function exportsNewProductsRouterFactory(db, config, appSetting
                 offset,
                 channel,
                 incomplete_count: incomplete,
+                sync_script: getNewProductsSyncMeta(),
                 required_fields: channel === 'marketplaces' ? markets.MARKETS_REQUIRED : REQUIRED_KEYS,
                 can_edit_huckster: actorCanEditHuckster(req.datagonActor),
                 can_set_verified: actorCanSetVerified(req.datagonActor),
                 applied_filters: {
+                    ...(marketFilter ? marketFilter.summary : {}),
                     search,
-                    status: status || '',
+                    status: marketFilter ? marketFilter.summary.status : status || '',
                     priority: priority || '',
                     brand,
                     responsible,
@@ -3137,27 +3149,16 @@ module.exports = function exportsNewProductsRouterFactory(db, config, appSetting
         }
     });
 
-    /** Убрать размещенные (verified и legacy added) с вкладки маркетов. */
-    router.post('/remove-placed', async (req, res) => {
-        const t0 = Date.now();
-        try {
-            await ensureSchema(db);
-            const body = req.body && typeof req.body === 'object' ? req.body : {};
-            const dryRun =
-                String(body.dry_run != null ? body.dry_run : req.query.dry_run || '') === '1' ||
-                body.dry_run === true;
-            const result = await markets.removePlacedMarkets(db, { dryRun });
-            res.json({
-                success: true,
-                channel: 'marketplaces',
-                status_filter: 'added,verified',
-                ...result,
-                duration_sec: Math.round((Date.now() - t0) / 1000),
-            });
-        } catch (e) {
-            console.error('[new-products] remove-placed', e);
-            res.status(500).json({ error: e.message || 'Ошибка удаления размещённых' });
-        }
+    /** Retired destructive endpoint: stale clients must not turn completed work into removals. */
+    router.post('/remove-placed', (_req, res) => {
+        res.status(410).json({
+            success: false,
+            code: 'FILTER_ONLY',
+            error: 'Используйте фильтр списка: завершённые скрываются без удаления записей.',
+            filter: { channel: 'marketplaces', status: '' },
+            removed: 0,
+            sync_script: getNewProductsSyncMeta(),
+        });
     });
 
     const CRM_NOTIFY_PAGE = 'exports-new-products-crm-notify';

@@ -1200,7 +1200,8 @@
     if (!sel) return;
     var cur = sel.value || state.pending.status || state.status || "";
     if (sel.options.length) {
-      sel.options[0].textContent = "Все (кроме удалённых)";
+      sel.options[0].textContent = state.channel === "marketplaces"
+        ? "Все (кроме завершённых и удалённых)" : "Все (кроме удалённых)";
       sel.options[0].value = "";
     }
     while (sel.options.length > 1) sel.remove(1);
@@ -1646,7 +1647,9 @@
           "Статус <b>Проверен</b> — только после галочки и только у admin / Полный доступ. " +
           "Авто: заполненные обязательные поля → <b>Не добавлен</b> (не трогает «В работе» / «На проверку» / «Проверен»). " +
           "«Не сотрудничаем» / «В составе комплекта» — ручные. " +
-          "«Убрать размещенные» убирает строки со статусом «Проверен» и старые «Добавлен».";
+          "По умолчанию скрыты завершённые («Проверен» и старые «Добавлен») и удалённые. " +
+          "«Скрыть завершённые» применяет этот фильтр без удаления. Фильтр «Проверен» показывает оба завершённых статуса. " +
+          "У основного товара не для продажи статус фильтруется только по комплектам; товар остаётся контекстом.";
       } else {
         hint.innerHTML =
           "Workflow: <b>Новый</b> → контент <b>В работе</b> → <b>На проверку</b>. " +
@@ -1684,9 +1687,9 @@
     btn.classList.remove("d-none");
     var isMp = state.channel === "marketplaces";
     if (isMp) {
-      btn.textContent = "Убрать размещенные";
-      btn.title = "Убрать из таблицы статусы «Проверен» и старые «Добавлен» (в удалённые)";
-      btn.setAttribute("data-dg-notify-start", "Убираем размещённые…");
+      btn.textContent = "Скрыть завершённые";
+      btn.title = "Применить очередь без завершённых и удалённых; записи и связи не меняются";
+      btn.setAttribute("data-dg-notify-start", "Применяем фильтр без завершённых…");
       btn.classList.remove("btn-outline-warning");
       btn.classList.add("btn-warning");
       return;
@@ -3584,6 +3587,11 @@
       })
       .then(function (j) {
         if (seq !== loadSeq || state.channel !== channelAtStart) return;
+        var versionBadge = el("dg-np-script-version");
+        if (versionBadge && j.sync_script) {
+          versionBadge.textContent = "v" + j.sync_script.version + " · rev." + j.sync_script.revision;
+          versionBadge.classList.toggle("d-none", channelAtStart !== "marketplaces");
+        }
         state.rows = j.data || [];
         state.total = Number(j.total || 0);
         if (typeof j.can_edit_huckster === "boolean") state.canEditHuckster = j.can_edit_huckster;
@@ -4043,100 +4051,11 @@
       applyAlmamedHidePlacedPreset();
       return;
     }
-    openNpConfirm({
-      title: "Убрать размещённые?",
-      message:
-        "Убрать из таблицы строки со статусом «Проверен» и старые «Добавлен»? Они уйдут в «Удалённые».",
-      okLabel: "Убрать размещённые",
-      notifyStart: "Убираем размещённые из таблицы…",
-    }).then(function (ok) {
-      if (!ok) return;
-      removePlacedRun();
-    });
-  }
-
-  function removePlacedRun() {
-    var t0 = Date.now();
-    var tick = null;
-    var filtersLine = "Канал: <b>Размещение на маркеты</b>; статусы: <b>Проверен</b>, <b>Добавлен</b>";
-
-    showLog("warning", "Preflight: считаем строки «Проверен» и «Добавлен»…<br>" + filtersLine);
-
-    var run = function () {
-      return fetch("/api/exports/new-products/remove-placed", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: authHeaders(true),
-        body: JSON.stringify({ dry_run: 1 }),
-      })
-        .then(function (r) {
-          return r.json().then(function (j) {
-            if (!r.ok) throw new Error((j && j.error) || "HTTP " + r.status);
-            return j;
-          });
-        })
-        .then(function (pre) {
-          var would = Number(pre.would_remove != null ? pre.would_remove : pre.total || 0);
-          showLog(
-            "warning",
-            "Убираем размещённые…<br>" +
-              filtersLine +
-              "<br>К удалению из таблицы: <b>" +
-              would +
-              "</b><br>" +
-              '<span id="dg-np-remove-tick">идёт, прошло 0 с…</span>'
-          );
-          tick = setInterval(function () {
-            var elTick = el("dg-np-remove-tick");
-            if (elTick) {
-              elTick.textContent = "идёт, прошло " + Math.round((Date.now() - t0) / 1000) + " с…";
-            }
-          }, 1000);
-          if (!would) {
-            if (tick) clearInterval(tick);
-            showLog("info", "Нет товаров со статусом «Проверен» или «Добавлен» для удаления из таблицы.<br>" + filtersLine);
-            return null;
-          }
-          return fetch("/api/exports/new-products/remove-placed", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: authHeaders(true),
-            body: JSON.stringify({}),
-          }).then(function (r) {
-            return r.json().then(function (j) {
-              if (!r.ok) throw new Error((j && j.error) || "HTTP " + r.status);
-              return j;
-            });
-          });
-        })
-        .then(function (j) {
-          if (tick) clearInterval(tick);
-          if (!j) return;
-          var sec = j.duration_sec != null ? j.duration_sec : Math.round((Date.now() - t0) / 1000);
-          showLog(
-            "success",
-            "Итог «Убрать размещенные»<br>" +
-              filtersLine +
-              "<br>Проверен: <b>" +
-              (j.verified || 0) +
-              "</b>; Добавлен: <b>" +
-              (j.added || 0) +
-              "</b>; убрано из таблицы ✓: <b>" +
-              (j.removed || 0) +
-              "</b>; длительность: <b>" +
-              sec +
-              "</b> с"
-          );
-          load();
-        })
-        .catch(function (e) {
-          if (tick) clearInterval(tick);
-          showLog("danger", "Ошибка: " + (e.message || "unknown") + "<br>" + filtersLine);
-        });
-    };
-    if (window.DatagonNotify && window.DatagonNotify.busyRun) {
-      window.DatagonNotify.busyRun(el("dg-np-remove-placed"), run);
-    } else run();
+    // A list preset only. Never call the retired destructive remove-placed endpoint.
+    if (el("dg-np-f-status")) el("dg-np-f-status").value = "";
+    commitFilters();
+    showLog("info", "Фильтр: без завершённых («Проверен» и старые «Добавлен») и удалённых. " +
+      "Записи, статусы и связи не изменяются. Завершённые доступны через фильтр «Проверен».");
   }
 
   /** Альмамед: пресет фильтра — скрыть/показать «Проверен» без soft-delete. */
