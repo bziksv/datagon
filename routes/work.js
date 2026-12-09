@@ -414,6 +414,23 @@ function isWorkUnscopedAdmin(actor) {
     return actor.username === 'admin';
 }
 
+const WORK_ACCOUNTING_READ_PAGES = new Set([
+    'work-seo-projects',
+    'work-context-projects',
+    'work-seo-staff',
+]);
+
+/** Full row scope for accounting reads, only on explicitly visible project/staff screens. */
+function getWorkAccountingReadScope(actor, pageKey) {
+    return !!(
+        actor &&
+        normalizeName(actor.specialty_name).replace(/-/g, ' ') === 'бухгалтерия' &&
+        WORK_ACCOUNTING_READ_PAGES.has(String(pageKey || '')) &&
+        (actor.page_modes || {})[pageKey] !== 'hidden' &&
+        ['view', 'partial', 'full'].includes((actor.page_modes || {})[pageKey])
+    );
+}
+
 function isProjectManagerSpecialty(actor) {
     const n = normalizeName(actor && actor.specialty_name).replace(/-/g, ' ');
     return n === 'проект менеджер';
@@ -897,6 +914,11 @@ module.exports = (db) => {
     router.get('/meta/staff', async (req, res, next) => {
         try {
             const scope = await resolveWorkActorScope(db, actorOf(req));
+            const actor = actorOf(req);
+            if (!listWorkEntities().some((e) => ['view', 'partial', 'full'].includes((actor.page_modes || {})[e.pageKey])) && !scope.unscoped) {
+                return res.status(403).json({ success: false, code: 'PAGE_HIDDEN', error: 'Нет доступа к WORK' });
+            }
+            if ([...WORK_ACCOUNTING_READ_PAGES].some((key) => getWorkAccountingReadScope(actor, key))) scope.seeAll = true;
             let sql = `SELECT s.id, s.legacy_user_id, s.name AS legacy_name, s.datagon_user_id, s.status,
                         u.full_name AS datagon_user_name, u.username AS datagon_username
                  FROM work_seo_staff s
@@ -1013,6 +1035,7 @@ module.exports = (db) => {
             const ent = getWorkEntity(req.params.slug);
             if (!ent) return res.status(404).json({ success: false, error: 'unknown entity' });
             const scope = await resolveWorkActorScope(db, actorOf(req));
+            if (getWorkAccountingReadScope(actorOf(req), ent.pageKey)) scope.seeAll = true;
             const status = req.query.status != null && req.query.status !== '' ? Number(req.query.status) : null;
             const q = String(req.query.q || '').trim();
             const specialistLegacyId =
@@ -1130,6 +1153,10 @@ module.exports = (db) => {
         try {
             const ent = getWorkEntity(req.params.slug);
             if (!ent) return res.status(404).json({ success: false, error: 'unknown entity' });
+            const revealActor = actorOf(req);
+            if (getWorkAccountingReadScope(revealActor, ent.pageKey) && getActorPageMode(revealActor, ent.pageKey) !== 'full') {
+                return res.status(403).json({ success: false, error: 'Показ секретов доступен только при полном доступе', code: 'FORBIDDEN' });
+            }
             const field = String(req.query.field || '').trim();
             if (!isWorkSensitiveKey(field)) {
                 return res.status(400).json({ success: false, error: 'Поле не является секретным или неизвестно', code: 'BAD_FIELD' });
@@ -1182,6 +1209,7 @@ module.exports = (db) => {
             const ent = getWorkEntity(req.params.slug);
             if (!ent) return res.status(404).json({ success: false, error: 'unknown entity' });
             const scope = await resolveWorkActorScope(db, actorOf(req));
+            if (getWorkAccountingReadScope(actorOf(req), ent.pageKey)) scope.seeAll = true;
             const id = Number(req.params.id);
             if (!id) return res.status(400).json({ success: false, error: 'bad id' });
             let sql = `SELECT t.*`;
@@ -1404,3 +1432,4 @@ module.exports = (db) => {
 
 module.exports.ensureWorkPrimeSchema = ensureWorkPrimeSchema;
 module.exports.matchStaffToUsers = matchStaffToUsers;
+module.exports.getWorkAccountingReadScope = getWorkAccountingReadScope;
