@@ -1,3 +1,4 @@
+const { ensureMatchSourceIdentitySchema, loadMatchSources } = require('../lib/matchSourceIdentity');
 const mysql = require('mysql2/promise');
 const express = require('express');
 const axios = require('axios');
@@ -1199,6 +1200,7 @@ function myProductsRouterFactory(db, settings) {
         )];
         if (!mySiteIds.length || (!mySkus.length && !myNamesNoSku.length)) return;
 
+        await ensureMatchSourceIdentitySchema(db);
         const matches = [];
         const skuChunk = 800;
         // Батчим IN по артикулам/именам — один гигантский IN на десятки тысяч ключей кладёт MySQL и Node.
@@ -1213,6 +1215,7 @@ function myProductsRouterFactory(db, settings) {
                         pm.my_site_id, pm.my_sku, pm.my_product_name, pm.status,
                         pm.confirmed_by, pm.confirmed_at, pm.unlinked_by, pm.unlinked_at,
                         pm.competitor_site_id, pm.competitor_sku, pm.competitor_name,
+                        pm.competitor_page_id, pm.competitor_source_url, pm.match_details,
                         pm.pack_qty, pm.pack_basis, p.name AS competitor_project_name
                     FROM product_matches pm
                     JOIN projects p ON p.id = pm.competitor_site_id
@@ -1236,6 +1239,7 @@ function myProductsRouterFactory(db, settings) {
                         pm.my_site_id, pm.my_sku, pm.my_product_name, pm.status,
                         pm.confirmed_by, pm.confirmed_at, pm.unlinked_by, pm.unlinked_at,
                         pm.competitor_site_id, pm.competitor_sku, pm.competitor_name,
+                        pm.competitor_page_id, pm.competitor_source_url, pm.match_details,
                         pm.pack_qty, pm.pack_basis, p.name AS competitor_project_name
                     FROM product_matches pm
                     JOIN projects p ON p.id = pm.competitor_site_id
@@ -1250,46 +1254,7 @@ function myProductsRouterFactory(db, settings) {
         }
         if (!matches.length) return;
 
-        const compSiteIds = [...new Set(matches.map(m => Number(m.competitor_site_id)).filter(Number.isFinite))];
-        const compSkus = [...new Set(matches.map(m => String(m.competitor_sku || '').trim()).filter(Boolean))];
-        const compNames = [...new Set(matches.map(m => String(m.competitor_name || '').trim()).filter(Boolean))];
-
-        const latestBySku = new Map();
-        const latestByName = new Map();
-        if (compSiteIds.length && compSkus.length) {
-            for (let i = 0; i < compSkus.length; i += skuChunk) {
-                const part = compSkus.slice(i, i + skuChunk);
-                // eslint-disable-next-line no-await-in-loop
-                const [priceBySkuRows] = await db.query(`
-                    SELECT project_id, sku, price, currency, url, parsed_at
-                    FROM prices
-                    WHERE project_id IN (${compSiteIds.map(() => '?').join(',')})
-                      AND sku IN (${part.map(() => '?').join(',')})
-                    ORDER BY parsed_at DESC
-                `, [...compSiteIds, ...part]);
-                for (const pr of priceBySkuRows || []) {
-                    const key = `${pr.project_id}::${String(pr.sku || '').trim()}`;
-                    if (!latestBySku.has(key)) latestBySku.set(key, { price: pr.price, currency: pr.currency || 'RUB', url: pr.url || '' });
-                }
-            }
-        }
-        if (compSiteIds.length && compNames.length) {
-            for (let i = 0; i < compNames.length; i += skuChunk) {
-                const part = compNames.slice(i, i + skuChunk);
-                // eslint-disable-next-line no-await-in-loop
-                const [priceByNameRows] = await db.query(`
-                    SELECT project_id, product_name, price, currency, url, parsed_at
-                    FROM prices
-                    WHERE project_id IN (${compSiteIds.map(() => '?').join(',')})
-                      AND product_name IN (${part.map(() => '?').join(',')})
-                    ORDER BY parsed_at DESC
-                `, [...compSiteIds, ...part]);
-                for (const pr of priceByNameRows || []) {
-                    const key = `${pr.project_id}::${String(pr.product_name || '').trim()}`;
-                    if (!latestByName.has(key)) latestByName.set(key, { price: pr.price, currency: pr.currency || 'RUB', url: pr.url || '' });
-                }
-            }
-        }
+        const compSources = await loadMatchSources(db, matches);
 
         function competitorKind(name) {
             const n = String(name || '').toLowerCase();
@@ -1299,6 +1264,7 @@ function myProductsRouterFactory(db, settings) {
         }
 
         function applyPackToCompetitorPrice(rawPrice, packQty, packBasis) {
+            if (rawPrice == null || rawPrice === '') return null;
             const raw = Number(rawPrice);
             if (!Number.isFinite(raw)) return null;
             const qty = Number(packQty);
@@ -1330,16 +1296,15 @@ function myProductsRouterFactory(db, settings) {
 
                 if (kind) {
                 matchMap.get(rowKey)[`${kind}_linked`] = true;
-                const skuKey = `${m.competitor_site_id}::${String(m.competitor_sku || '').trim()}`;
-                const nameKey = `${m.competitor_site_id}::${String(m.competitor_name || '').trim()}`;
-                const compValue = latestBySku.get(skuKey) ?? latestByName.get(nameKey) ?? null;
+                const source = compSources.get(m);
+                const compValue = source.price;
                 const pack = normalizePackMeta(m);
                 const rawPrice = compValue?.price ?? null;
                 const comparable = applyPackToCompetitorPrice(rawPrice, pack.pack_qty, pack.pack_basis);
                 matchMap.get(rowKey)[`${kind}_price`] = comparable;
                 matchMap.get(rowKey)[`${kind}_price_list`] = rawPrice;
                 matchMap.get(rowKey)[`${kind}_currency`] = compValue?.currency || null;
-                matchMap.get(rowKey)[`${kind}_url`] = compValue?.url || null;
+                matchMap.get(rowKey)[`${kind}_url`] = source.url;
                 matchMap.get(rowKey)[`${kind}_pack_qty`] = pack.pack_qty;
                 matchMap.get(rowKey)[`${kind}_pack_basis`] = pack.pack_basis;
             }

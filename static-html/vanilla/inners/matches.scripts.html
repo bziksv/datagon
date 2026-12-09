@@ -2352,6 +2352,8 @@
                     return postMatchesJson("/api/matches/" + encodeURIComponent(m.id) + "/switch-candidate", {
                       competitor_sku: c.sku || "",
                       competitor_name: c.name || "",
+                      competitor_page_id: c.page_id || null,
+                      competitor_source_url: c.url || null,
                     }).then(function () {
                       return postMatchesJson("/api/matches/confirm", confirmBody);
                     });
@@ -2804,6 +2806,14 @@
           tdComp.appendChild(c4);
           var clinks = document.createElement("div");
           clinks.className = "dg-matches-product-links small mt-2 d-flex gap-2 flex-wrap";
+          if (!competitorUrl) {
+            var unresolved = document.createElement("span");
+            unresolved.className = "text-warning";
+            unresolved.textContent = m.competitor_link_reason === "ambiguous_source"
+              ? "Источник неоднозначен — выберите карточку заново"
+              : "Источник не найден или переименован — выберите карточку заново";
+            clinks.appendChild(unresolved);
+          }
           if (competitorUrl) {
             var ac = document.createElement("a");
             ac.href = competitorUrl;
@@ -4147,7 +4157,7 @@
           return listCompetitorId();
         }
 
-        function submitManualMatchConfirm(sid, cid, pid, cs, cn, packFields) {
+        function submitManualMatchConfirm(sid, cid, pid, cs, cn, packFields, selectedSource) {
           if (!sid || !cid || !Number.isFinite(pid) || pid < 1) {
             alert("Нужны сайт (списком в «Совпадениях»), конкурент (в селекте под строкой или в фильтре «Совпадения») и ID нашего товара.");
             return Promise.reject(new Error("bad_input"));
@@ -4163,6 +4173,11 @@
             competitor_sku: cs,
             competitor_name: cn,
           };
+          if (selectedSource && String(selectedSource.project_id) === String(cid) &&
+              String(selectedSource.sku || "") === cs && String(selectedSource.product_name || "") === cn) {
+            body.competitor_page_id = selectedSource.page_id || null;
+            body.competitor_source_url = selectedSource.url || null;
+          }
           if (packFields && !packFields.error) {
             body.pack_qty = packFields.pack_qty;
             body.pack_basis = packFields.pack_basis;
@@ -4348,7 +4363,7 @@
                 a.addEventListener("click", function () {
                   var sEl = pickTarget && pickTarget.skuEl ? pickTarget.skuEl : null;
                   var nEl = pickTarget && pickTarget.nameEl ? pickTarget.nameEl : null;
-                  if (sEl) sEl.value = pr.sku || "";
+                  if (sEl) { sEl.value = pr.sku || ""; sEl._dgSelectedSource = Object.assign({}, pr, { project_id: projectIdStr }); }
                   if (nEl) nEl.value = pr.product_name || "";
                   if (pickTarget) {
                     pickTarget.compUrl = priceUrl || "";
@@ -4595,7 +4610,7 @@
               alert(pack.error);
               return;
             }
-            submitManualMatchConfirm(sid, cid, pid, cs, cn, pack);
+            submitManualMatchConfirm(sid, cid, pid, cs, cn, pack, skuInp._dgSelectedSource);
           });
           confirmWrap.appendChild(bConf);
 

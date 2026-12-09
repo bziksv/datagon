@@ -213,3 +213,7 @@ description: Обязательные ревизии при изменении �
 ## Очередь новых товаров
 
 Реестр `lib/dgNewProductsSyncRevision.js`: v1.0.1 · rev.2 (08-12-2026) — завершённые `verified`/legacy `added` скрываются фильтром, не удалением; групповой SQL статуса учитывает комплекты до COUNT/пагинации, не учитывает собственный статус `main_not_for_sale`. Метаданные `sync_script` в `/api/exports/new-products` и `/meta`, бейдж на вкладке маркетов. Отдельного сохраняемого снапшота у этой очереди нет. rev.1 документирует прежний baseline, не означает ранее записанную версию данных.
+
+### Matches 1.5.3 · rev.14 (08-12-2026)
+
+Selected competitor page/URL identity survives reparse rename; shared project-scoped exact resolver for matches and confirmed my-products enrichment, no name fallback for a stable source, explicit unresolved reason. Legacy pair identity hash/scoring/status/pack are unchanged. No speculative historical backfill.

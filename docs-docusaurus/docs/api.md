@@ -3647,3 +3647,13 @@ curl -i -X POST "http://localhost:3000/api/auth/login" \
 `GET /api/matches` обогащает существующие пары URL, ценой и датой парсинга из `prices` по сайту и SKU/названию независимо от текущего `pages.page_type`. Ручная смена типа страницы не должна скрывать ссылку уже созданной пары. Поиск новых кандидатов по-прежнему ограничен товарными страницами. Если URL конкурента отсутствует, «Сопоставление» не подставляет главную страницу вместо карточки.
 
 Список `GET /api/catalog-review` включает `comments[]` для каждой строки (пакетная выборка по странице). Полные тексты, автор и время комментариев выводятся сразу в колонке «Комментарий», без открытия окна истории.
+
+### Stable competitor source identity (matching rev.14 / 1.5.3)
+
+`product_matches` has additive nullable `competitor_page_id` and `competitor_source_url` columns, scoped by `competitor_site_id`. Automatic modes persist the selected source, not an alternative; `match_details.selected` holds its snapshot and `sync_script` the revision. Legacy names, scoring, status, pack fields and pair hash are unchanged.
+
+`GET /api/matches` returns `competitor_link_reason`: `null` when resolved, `ambiguous_source`, `source_missing_reselect_required`, or `source_price_missing`. Stable page identity is preferred, then exact source URL; it never falls through to another product by name/SKU. A missing price remains null (not zero), even when a stored source link survives. `GET /api/myproducts` confirmed competitor enrichment uses the same resolver.
+
+`GET /api/matches/prices-search` includes `page_id`. `POST /api/matches/manual-match/confirm` and `POST /api/matches/:id/switch-candidate` accept optional `competitor_page_id` / `competitor_source_url`; older callers still work with a unique exact name/SKU source. Ambiguous or absent sources return HTTP 409 with `reason`, and no match is written.
+
+Legacy recovery is read-only: a unique exact current/historical price row or a matching selected snapshot witnesses the source; follow that page/URL for its latest price. Alternative snapshots with other names/SKUs are never witnesses. No fuzzy/slug recovery or bulk backfill. Results matching filters retain their legacy semantics.

@@ -1,3 +1,4 @@
+const { ensureMatchSourceIdentitySchema, loadMatchSources } = require('../lib/matchSourceIdentity');
 const express = require('express');
 const crypto = require('crypto');
 const { recordDatagonActivity } = require('../lib/datagonActivity');
@@ -108,6 +109,7 @@ function parseMatchPackFields(body) {
 
 /** Сопоставимая цена конкурента с учётом упаковки. */
 function applyPackToCompetitorPrice(rawPrice, packQty, packBasis) {
+    if (rawPrice == null || rawPrice === '') return null;
     const raw = Number(rawPrice);
     if (!Number.isFinite(raw)) return null;
     const qty = Number(packQty);
@@ -641,6 +643,7 @@ module.exports = (db, settings) => {
     }
 
     async function ensureProductMatchesOptionalCols() {
+        await ensureMatchSourceIdentitySchema(db);
         if (productMatchesOptionalColsReady) return;
         const cols = [
             {
@@ -2087,6 +2090,8 @@ module.exports = (db, settings) => {
                 m.comp_project_id,
                 m.comp_sku,
                 m.comp_name,
+                m.comp_page_id,
+                m.comp_url,
                 m.match_type,
                 m.matching_mode,
                 m.confidence,
@@ -2105,7 +2110,7 @@ module.exports = (db, settings) => {
                 `
                 INSERT INTO product_matches
                 (my_site_id, my_sku, my_product_name, competitor_site_id, competitor_sku, competitor_name,
-                 match_type, matching_mode, confidence_score, match_details, status, match_identity_hash)
+                 competitor_page_id, competitor_source_url, match_type, matching_mode, confidence_score, match_details, status, match_identity_hash)
                 VALUES ?
                 ON DUPLICATE KEY UPDATE
                   confidence_score = IF(status = 'confirmed', confidence_score,
@@ -2117,6 +2122,8 @@ module.exports = (db, settings) => {
                   my_product_name = IF(status = 'confirmed', my_product_name, VALUES(my_product_name)),
                   competitor_sku = IF(status = 'confirmed', competitor_sku, VALUES(competitor_sku)),
                   competitor_name = IF(status = 'confirmed', competitor_name, VALUES(competitor_name)),
+                  competitor_page_id = IF(status = 'confirmed', competitor_page_id, VALUES(competitor_page_id)),
+                  competitor_source_url = IF(status = 'confirmed', competitor_source_url, VALUES(competitor_source_url)),
                   status = IF(status = 'confirmed', status, VALUES(status)),
                   updated_at = CURRENT_TIMESTAMP
             `,
@@ -2218,14 +2225,14 @@ module.exports = (db, settings) => {
             await updateJob(jobId, withRunningCounters({ message: `Загрузка товаров конкурента #${compId}...` }));
             await phaseStart(`c${compId}_prices`, `Конкурент ${compId}: загрузка прайса (SQL)`, { compId });
             const [compPrices] = await db.query(`
-                SELECT p.sku, p.product_name, p.price, p.currency, p.url, pr.domain as project_domain,
+                SELECT p.page_id, p.sku, p.product_name, p.price, p.currency, p.url, pr.domain as project_domain,
                        MAX(p.parsed_at) AS parsed_at
                 FROM prices p
                 JOIN projects pr ON p.project_id = pr.id
                 ${SQL_PRICES_PRODUCT_JOIN}
                 WHERE p.project_id = ?
                   AND ${SQL_PRICES_IS_PRODUCT}
-                GROUP BY p.sku, p.product_name, p.price, p.currency, p.url, pr.domain
+                GROUP BY p.page_id, p.sku, p.product_name, p.price, p.currency, p.url, pr.domain
                 ORDER BY MAX(p.parsed_at) DESC
             `, [compId]);
             await phaseEnd({ priceRows: compPrices.length });
@@ -2510,6 +2517,7 @@ module.exports = (db, settings) => {
                                         return {
                                             name: p.product_name,
                                             sku: p.sku || null,
+                                            page_id: p.page_id || null,
                                             score: Math.round(c.name * 1000) / 1000,
                                             how: c.level,
                                             url: p.url || null,
@@ -2696,6 +2704,7 @@ module.exports = (db, settings) => {
                                     return {
                                         name: p.product_name,
                                         sku: p.sku || null,
+                                        page_id: p.page_id || null,
                                         score: Math.round(c.score * 1000) / 1000,
                                         url: p.url || null,
                                         price: p.price != null ? Number(p.price) : null,
@@ -2714,11 +2723,16 @@ module.exports = (db, settings) => {
                         my_name: myProd.name,
                         comp_sku: bestMatch.sku,
                         comp_name: bestMatch.product_name,
+                        comp_page_id: bestMatch.page_id || null,
+                        comp_url: bestMatch.url || null,
                         comp_project_id: compId,
                         match_type: matchType,
                         matching_mode: mode,
                         confidence: bestScore,
-                        details: matchDetails
+                        details: { ...(matchDetails || {}), sync_script: getMatchesMatchMeta(), selected: {
+                            name: bestMatch.product_name, sku: bestMatch.sku || null,
+                            page_id: bestMatch.page_id || null, url: bestMatch.url || null
+                        } }
                     });
                     if (matchType === 'sku') foundSku += 1;
                     if (matchType === 'name') foundName += 1;
@@ -3480,71 +3494,15 @@ module.exports = (db, settings) => {
                 return res.json({ data: [], total: Number(count?.[0]?.total || 0) });
             }
 
-            const compSiteIds = Array.from(new Set(rows.map((r) => Number(r.competitor_site_id)).filter(Number.isFinite)));
             const mySiteIds = Array.from(new Set(rows.map((r) => Number(r.my_site_id)).filter(Number.isFinite)));
-            const compSkus = Array.from(new Set(rows.map((r) => String(r.competitor_sku || '').trim()).filter(Boolean)));
-            const compNames = Array.from(new Set(rows.map((r) => String(r.competitor_name || '').trim()).filter(Boolean)));
             const mySkus = Array.from(new Set(rows.map((r) => String(r.my_sku || '').trim()).filter(Boolean)));
             const myNames = Array.from(new Set(rows.map((r) => String(r.my_product_name || '').trim()).filter(Boolean)));
 
-            const compBySku = new Map();
-            const compByName = new Map();
+            const compSources = await loadMatchSources(db, rows);
             const myBySku = new Map();
             const myByName = new Map();
             const mySiteMeta = new Map();
-
             const enrichJobs = [];
-            // Existing matches keep their URLs even if the page was reclassified.
-            // Product-only filtering belongs to candidate generation, not enrichment.
-            // SKU и имя — независимые выборки (не else-if): иначе при наличии любых
-            // competitor_sku на странице совпадения «только по названию» (sku NULL)
-            // остаются без competitor_url / цены, хотя строка есть в Результатах.
-            if (compSiteIds.length && compSkus.length) {
-                enrichJobs.push(
-                    (async () => {
-                        const params = [...compSiteIds, ...compSkus];
-                        const [compRows] = await db.query(
-                            `SELECT p.project_id, p.sku, p.product_name, p.price, p.currency, p.url, p.parsed_at, p.id
-                             FROM prices p
-                             WHERE p.project_id IN (${compSiteIds.map(() => '?').join(',')})
-                               AND p.sku IN (${compSkus.map(() => '?').join(',')})
-                             ORDER BY p.parsed_at DESC, p.id DESC
-                             LIMIT 2000`,
-                            params
-                        );
-                        for (const r of compRows) {
-                            const sku = String(r.sku || '').trim();
-                            if (sku) {
-                                const keySku = `${r.project_id}||${sku}`;
-                                if (!compBySku.has(keySku)) compBySku.set(keySku, r);
-                            }
-                        }
-                    })()
-                );
-            }
-            if (compSiteIds.length && compNames.length) {
-                enrichJobs.push(
-                    (async () => {
-                        const params = [...compSiteIds, ...compNames];
-                        const [compRows] = await db.query(
-                            `SELECT p.project_id, p.sku, p.product_name, p.price, p.currency, p.url, p.parsed_at, p.id
-                             FROM prices p
-                             WHERE p.project_id IN (${compSiteIds.map(() => '?').join(',')})
-                               AND p.product_name IN (${compNames.map(() => '?').join(',')})
-                             ORDER BY p.parsed_at DESC, p.id DESC
-                             LIMIT 2000`,
-                            params
-                        );
-                        for (const r of compRows) {
-                            const name = String(r.product_name || '').trim();
-                            if (name) {
-                                const keyName = `${r.project_id}||${name}`;
-                                if (!compByName.has(keyName)) compByName.set(keyName, r);
-                            }
-                        }
-                    })()
-                );
-            }
             // SKU и имя — независимые выборки: при дублях артикула сначала матч по названию.
             if (mySiteIds.length && mySkus.length) {
                 enrichJobs.push(
@@ -3610,14 +3568,10 @@ module.exports = (db, settings) => {
             if (enrichJobs.length) await Promise.all(enrichJobs);
 
             const merged = rows.map((m) => {
-                const compSku = String(m.competitor_sku || '').trim();
-                const compName = String(m.competitor_name || '').trim();
                 const mySku = String(m.my_sku || '').trim();
                 const myName = String(m.my_product_name || '').trim();
-                const compMatch =
-                    (compSku ? compBySku.get(`${m.competitor_site_id}||${compSku}`) : null) ||
-                    (compName ? compByName.get(`${m.competitor_site_id}||${compName}`) : null) ||
-                    null;
+                const source = compSources.get(m);
+                const compMatch = source.price;
                 const myMatch =
                     (myName ? myByName.get(`${m.my_site_id}||${myName}`) : null) ||
                     (mySku ? myBySku.get(`${m.my_site_id}||${mySku}`) : null) ||
@@ -3634,7 +3588,8 @@ module.exports = (db, settings) => {
                         packBasis === 'ours' || packBasis === 'competitor' ? packBasis : null,
                     my_price: myMatch?.price ?? m.my_price ?? null,
                     my_currency: myMatch?.currency || m.my_currency || null,
-                    competitor_url: compMatch?.url || null,
+                    competitor_url: source.url,
+                    competitor_link_reason: source.reason,
                     competitor_price: rawCompPrice,
                     competitor_price_comparable: comparable,
                     competitor_currency: compMatch?.currency || null,
@@ -3830,31 +3785,14 @@ module.exports = (db, settings) => {
     async function enrichCandsFromPrices(projectId, cands) {
         const list = (cands || []).filter((c) => c && c.name);
         if (!list.length) return [];
-        const names = [...new Set(list.map((c) => String(c.name)))];
-        const [rows] = await db.query(
-            `SELECT sku, product_name, price, currency, url FROM prices
-             WHERE project_id = ? AND product_name IN (${names.map(() => '?').join(',')})
-             ORDER BY parsed_at DESC, id DESC
-             LIMIT 200`,
-            [projectId, ...names]
-        );
-        const byKey = new Map();
-        for (const r of rows || []) {
-            const k = `${r.product_name}\u0001${r.sku || ''}`;
-            if (!byKey.has(k)) byKey.set(k, r);
-            if (!byKey.has(`${r.product_name}\u0001*`)) byKey.set(`${r.product_name}\u0001*`, r);
-        }
-        return list.map((c) => {
-            const p = byKey.get(`${c.name}\u0001${c.sku || ''}`) || byKey.get(`${c.name}\u0001*`);
-            return {
-                name: c.name,
-                sku: c.sku || null,
-                score: c.score != null ? Number(c.score) : null,
-                how: c.how || null,
-                url: c.url || (p && p.url) || null,
-                price: c.price != null ? c.price : p && p.price != null ? Number(p.price) : null,
-                currency: c.currency || (p && p.currency) || null,
-            };
+        const matches = list.map((c) => ({ competitor_site_id: projectId, competitor_sku: c.sku,
+            competitor_name: c.name, competitor_page_id: c.page_id, competitor_source_url: c.url }));
+        const sources = await loadMatchSources(db, matches);
+        return list.map((c, i) => {
+            const source = sources.get(matches[i]);
+            const p = source.price;
+            return { ...c, page_id: source.page_id, url: source.url,
+                price: p ? p.price : null, currency: p ? p.currency : null };
         });
     }
 
@@ -3894,7 +3832,7 @@ module.exports = (db, settings) => {
             await ensureProductMatchIdentitySchema();
             const [rows] = await db.query(
                 `SELECT id, my_site_id, competitor_site_id, my_sku, my_product_name,
-                        competitor_sku, competitor_name, confidence_score, status, match_details
+                        competitor_sku, competitor_name, competitor_page_id, competitor_source_url, confidence_score, status, match_details
                  FROM product_matches WHERE id = ? LIMIT 1`,
                 [id]
             );
@@ -3904,15 +3842,11 @@ module.exports = (db, settings) => {
             if (st !== 'pending' && st !== '') {
                 return res.status(409).json({ error: 'Сменить карточку можно только у ожидающей пары' });
             }
-            const [priceRows] = await db.query(
-                `SELECT sku, product_name FROM prices
-                 WHERE project_id = ? AND product_name = ? AND COALESCE(sku, '') = ?
-                 LIMIT 1`,
-                [row.competitor_site_id, candName, candSku]
-            );
-            if (!priceRows || !priceRows.length) {
-                return res.status(404).json({ error: 'Такой карточки нет в прайсе конкурента' });
-            }
+            const choice = { competitor_site_id: row.competitor_site_id, competitor_name: candName, competitor_sku: candSku,
+                competitor_page_id: req.body.competitor_page_id, competitor_source_url: req.body.competitor_source_url };
+            const source = (await loadMatchSources(db, [choice])).get(choice);
+            if (!source.price) return res.status(409).json({ error: 'Карточка не найдена однозначно; выберите её заново', reason: source.reason });
+            const priceRows = [source.price];
             const newSku = priceRows[0].sku || null;
             const newName = priceRows[0].product_name;
             const newHash = computeMatchIdentityHash(
@@ -3961,6 +3895,8 @@ module.exports = (db, settings) => {
                 {
                     name: row.competitor_name,
                     sku: row.competitor_sku || null,
+                    page_id: row.competitor_page_id,
+                    url: row.competitor_source_url,
                     score: isSkuKind
                         ? Number(details.name_score) || 0
                         : Math.round((Number(row.confidence_score) || 0) * 1000) / 1000,
@@ -3977,6 +3913,8 @@ module.exports = (db, settings) => {
                 miss_comp: [],
                 ambiguous: false,
                 switched: true,
+                sync_script: getMatchesMatchMeta(),
+                selected: { name: newName, sku: newSku, page_id: source.page_id, url: source.url },
                 cands: nextCands,
                 ...(isSkuKind
                     ? {
@@ -3991,9 +3929,9 @@ module.exports = (db, settings) => {
             await db.query(
                 `UPDATE product_matches
                  SET competitor_sku = ?, competitor_name = ?, confidence_score = ?,
-                     match_identity_hash = ?, match_details = ?, updated_at = CURRENT_TIMESTAMP
+                     match_identity_hash = ?, match_details = ?, competitor_page_id = ?, competitor_source_url = ?, updated_at = CURRENT_TIMESTAMP
                  WHERE id = ?`,
-                [newSku, newName, newScore, newHash, JSON.stringify(nextDetails), id]
+                [newSku, newName, newScore, newHash, JSON.stringify(nextDetails), source.page_id, source.url, id]
             );
             return res.json({ success: true, id, competitor_sku: newSku, competitor_name: newName, confidence_score: newScore });
         } catch (e) {
@@ -4929,7 +4867,7 @@ module.exports = (db, settings) => {
             const val = `%${q.slice(0, 120)}%`;
             const lim = Math.max(1, Math.min(parseInt(String(req.query.limit || '25'), 10) || 25, 80));
             const [rows] = await db.query(
-                `SELECT p.id, p.sku, p.product_name, p.price, p.currency, p.url, p.parsed_at
+                `SELECT p.id, p.page_id, p.sku, p.product_name, p.price, p.currency, p.url, p.parsed_at
                  FROM prices p
                  ${SQL_PRICES_PRODUCT_JOIN}
                  WHERE p.project_id = ?
@@ -5032,6 +4970,10 @@ module.exports = (db, settings) => {
                 [myProductId, mySiteId]
             );
             if (!mp) return res.status(404).json({ error: 'Товар не найден на выбранном сайте' });
+            const choice = { competitor_site_id: competitorSiteId, competitor_sku: competitorSku, competitor_name: competitorName,
+                competitor_page_id: req.body.competitor_page_id, competitor_source_url: req.body.competitor_source_url };
+            const source = (await loadMatchSources(db, [choice])).get(choice);
+            if (!source.price) return res.status(409).json({ error: 'Карточка не найдена однозначно; выберите её заново', reason: source.reason });
             const actor = await resolveActorDisplayName(req);
             const idHash = computeMatchIdentityHash(
                 mySiteId,
@@ -5045,8 +4987,8 @@ module.exports = (db, settings) => {
                 `INSERT INTO product_matches
                  (my_site_id, my_sku, my_product_name, competitor_site_id, competitor_sku, competitor_name,
                   match_type, matching_mode, confidence_score, status, confirmed_by, confirmed_at, match_identity_hash,
-                  pack_qty, pack_basis)
-                 VALUES (?, ?, ?, ?, ?, ?, 'manual', 'manual', 1.0000, 'confirmed', ?, NOW(), ?, ?, ?)
+                  pack_qty, pack_basis, competitor_page_id, competitor_source_url)
+                 VALUES (?, ?, ?, ?, ?, ?, 'manual', 'manual', 1.0000, 'confirmed', ?, NOW(), ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
                    status = 'confirmed',
                    confirmed_by = VALUES(confirmed_by),
@@ -5060,6 +5002,8 @@ module.exports = (db, settings) => {
                    competitor_name = VALUES(competitor_name),
                    pack_qty = VALUES(pack_qty),
                    pack_basis = VALUES(pack_basis),
+                   competitor_page_id = VALUES(competitor_page_id),
+                   competitor_source_url = VALUES(competitor_source_url),
                    rejected_by = NULL,
                    rejected_at = NULL,
                    unlinked_by = NULL,
@@ -5075,7 +5019,9 @@ module.exports = (db, settings) => {
                     actor,
                     idHash,
                     pack.pack_qty,
-                    pack.pack_basis
+                    pack.pack_basis,
+                    source.page_id,
+                    source.url
                 ]
             );
             const [[keepRow]] = await db.query(
