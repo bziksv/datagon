@@ -4070,7 +4070,22 @@ module.exports = (db, settings) => {
             .trim()
             .toLowerCase();
         const reasonFilter = reasonRaw === 'no_match' || reasonRaw === 'rejected' ? reasonRaw : null;
+        const parseBound = (raw) => {
+            if (raw == null || String(raw).trim() === '') return null;
+            const text = String(raw).replace(/\s/g, '').replace(',', '.');
+            return /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && Number.isFinite(Number(text))
+                ? Number(text) : NaN;
+        };
+        const stockMin = parseBound(srcObj.stock_min);
+        const stockMax = parseBound(srcObj.stock_max);
+        const positionRaw = String(srcObj.stock_position || '').trim().toLowerCase();
+        const stockPosition = ['yes', 'no'].includes(positionRaw) ? positionRaw : '';
         return {
+            stockMin, stockMax, stockPosition,
+            stockError: (stockMin !== null && !Number.isFinite(stockMin)) ||
+                (stockMax !== null && !Number.isFinite(stockMax)) ||
+                (stockMin !== null && stockMax !== null && stockMin > stockMax)
+                ? 'Некорректный диапазон остатка (stock_min / stock_max)' : null,
             mySiteId,
             compId: Number.isFinite(compId) && compId > 0 ? compId : null,
             search,
@@ -4084,7 +4099,7 @@ module.exports = (db, settings) => {
      * и шторм COUNT на 30+ минут).
      */
     function buildManualQueueParts(filters) {
-        const fromSql = `
+        let fromSql = `
                 FROM match_exclusion e
                 LEFT JOIN my_products mp ON mp.id = e.my_product_id AND mp.site_id = e.my_site_id
                 LEFT JOIN product_matches pm ON pm.id = e.source_product_match_id
@@ -4107,6 +4122,33 @@ module.exports = (db, settings) => {
             whereSql += " AND LOWER(TRIM(COALESCE(e.reason, ''))) = ?";
             whereParams.push(filters.reasonFilter);
         }
+        if (filters.stockMin != null || filters.stockMax != null || filters.stockPosition) {
+            // Match the enrichment priority; a matching NULL stock does not fall through.
+            // Unique ms_export.code keeps COUNT and pagination free of duplicated rows.
+            fromSql += `
+                LEFT JOIN ms_export mq_cms ON mq_cms.code = UPPER(NULLIF(TRIM(mp.cms_product_id), ''))
+                LEFT JOIN ms_export mq_source ON mq_source.code = UPPER(NULLIF(TRIM(mp.source_id), ''))
+                LEFT JOIN ms_export mq_sku ON mq_sku.code = UPPER(NULLIF(TRIM(COALESCE(mp.sku, pm.my_sku)), ''))
+            `;
+            const stockSql = `(CASE WHEN mq_cms.code IS NOT NULL THEN mq_cms.stock
+                WHEN mq_source.code IS NOT NULL THEN mq_source.stock ELSE mq_sku.stock END)`;
+            if (filters.stockPosition) {
+                const positionSql = `LOWER(TRIM(CASE WHEN mq_cms.code IS NOT NULL THEN mq_cms.stock_position
+                    WHEN mq_source.code IS NOT NULL THEN mq_source.stock_position ELSE mq_sku.stock_position END))`;
+                // Unknown/blank is neither yes nor no. Never fall through a matched source's NULL.
+                whereSql += filters.stockPosition === 'yes'
+                    ? ` AND ${positionSql} IN ('да', 'yes', '1')`
+                    : ` AND ${positionSql} IN ('нет', 'no', '0')`;
+            }
+            if (filters.stockMin != null) {
+                whereSql += ` AND ${stockSql} >= ?`;
+                whereParams.push(filters.stockMin);
+            }
+            if (filters.stockMax != null) {
+                whereSql += ` AND ${stockSql} <= ?`;
+                whereParams.push(filters.stockMax);
+            }
+        }
         return { fromSql, whereSql, params: whereParams };
     }
 
@@ -4127,7 +4169,10 @@ module.exports = (db, settings) => {
             filters.mySiteId,
             filters.compId || 0,
             filters.search || '',
-            filters.reasonFilter || ''
+            filters.reasonFilter || '',
+            filters.stockMin ?? '',
+            filters.stockMax ?? '',
+            filters.stockPosition || ''
         ].join('|');
     }
 
@@ -4166,6 +4211,7 @@ module.exports = (db, settings) => {
 
     router.get('/manual-queue', async (req, res) => {
         const filters = parseManualQueueFilters(req.query);
+        if (filters.stockError) return res.status(400).json({ error: filters.stockError });
         if (!Number.isFinite(filters.mySiteId) || filters.mySiteId < 1) {
             return res.status(400).json({ error: 'my_site_id required' });
         }
@@ -4389,6 +4435,7 @@ module.exports = (db, settings) => {
             return res.status(400).json({ error: 'confirm required' });
         }
         const filters = parseManualQueueFilters(body);
+        if (filters.stockError) return res.status(400).json({ error: filters.stockError });
         if (!Number.isFinite(filters.mySiteId) || filters.mySiteId < 1) {
             return res.status(400).json({ error: 'my_site_id required' });
         }
@@ -4412,6 +4459,9 @@ module.exports = (db, settings) => {
                 my_site_id: filters.mySiteId,
                 competitor_site_id: filters.compId,
                 search: filters.search || '',
+                stock_min: filters.stockMin,
+                stock_max: filters.stockMax,
+                stock_position: filters.stockPosition,
                 exclusion_reason: filters.reasonFilter || ''
             };
             if (!rows.length) {
@@ -4481,150 +4531,144 @@ module.exports = (db, settings) => {
      */
     router.post('/manual-queue/archive-all', async (req, res) => {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
-        if (!body.confirm) {
-            return res.status(400).json({ error: 'confirm required' });
-        }
+        const dryRun = body.dry_run === true || String(body.dry_run) === '1';
+        if (!body.confirm && !dryRun) return res.status(400).json({ error: 'confirm required' });
         const filters = parseManualQueueFilters(body);
+        if (filters.stockError) return res.status(400).json({ error: filters.stockError });
         if (!Number.isFinite(filters.mySiteId) || filters.mySiteId < 1) {
             return res.status(400).json({ error: 'my_site_id required' });
         }
         const note = String(body.note || '').trim().slice(0, 500);
         const archiveKind = normalizeArchiveKind(body.archive_kind || body.kind || 'archive');
         const t0 = Date.now();
+        const report = { success: true, dry_run: dryRun, total: 0, to_update: 0, archived: 0, skipped: 0, failed: 0, errors: [] };
+        const filterMeta = { my_site_id: filters.mySiteId, competitor_site_id: filters.compId,
+            search: filters.search || '', stock_min: filters.stockMin, stock_max: filters.stockMax,
+            stock_position: filters.stockPosition, exclusion_reason: filters.reasonFilter || '', archive_kind: archiveKind };
+        const result = () => ({ ...report, duration_sec: Number(((Date.now() - t0) / 1000).toFixed(2)), filters: filterMeta });
         try {
             await ensureMatchLaneTables();
             await ensureMatchesPerfIndexes();
-            const actor = await resolveActorDisplayName(req);
             const { fromSql, whereSql, params } = buildManualQueueParts(filters);
-            const [rows] = await db.query(
-                withMaxExecutionTime(
-                    `SELECT e.id, e.my_site_id, e.my_product_id, e.competitor_site_id, e.reason,
-                        COALESCE(mp.sku, pm.my_sku) AS mp_sku,
-                        COALESCE(mp.name, pm.my_product_name) AS mp_name
-                     ${fromSql}
-                     ${whereSql}
-                     ORDER BY e.id ASC
-                     LIMIT 20000`,
-                    MANUAL_QUEUE_MAX_EXEC_MS
-                ),
-                params
-            );
-            const filterMeta = {
-                my_site_id: filters.mySiteId,
-                competitor_site_id: filters.compId,
-                search: filters.search || '',
-                exclusion_reason: filters.reasonFilter || '',
-                archive_kind: archiveKind,
-            };
-            if (!rows.length) {
-                return res.json({
-                    success: true,
-                    archived: 0,
-                    duration_sec: Number(((Date.now() - t0) / 1000).toFixed(2)),
-                    filters: filterMeta
-                });
-            }
-            const CHUNK = 200;
-            for (let i = 0; i < rows.length; i += CHUNK) {
-                const chunk = rows.slice(i, i + CHUNK);
-                const archiveValues = chunk.map((row) => [
-                    row.my_site_id,
-                    row.competitor_site_id,
-                    row.my_product_id,
-                    null,
-                    null,
-                    note || null,
-                    actor || null,
-                    archiveKind,
-                ]);
-                await db.query(
-                    `INSERT INTO match_manual_archive
-                     (my_site_id, competitor_site_id, my_product_id, competitor_sku, competitor_name, note, archived_by, archive_kind)
-                     VALUES ?
-                     ON DUPLICATE KEY UPDATE
-                       competitor_sku = COALESCE(VALUES(competitor_sku), competitor_sku),
-                       competitor_name = COALESCE(VALUES(competitor_name), competitor_name),
-                       note = COALESCE(VALUES(note), note),
-                       archived_by = COALESCE(VALUES(archived_by), archived_by),
-                       archive_kind = VALUES(archive_kind)`,
-                    [archiveValues]
-                );
-                const ids = chunk.map((r) => Number(r.id)).filter((id) => Number.isFinite(id) && id > 0);
-                if (ids.length) {
-                    await db.query(`DELETE FROM match_exclusion WHERE id IN (?)`, [ids]);
+            const [[countRow]] = await db.query(withMaxExecutionTime(
+                `SELECT COUNT(*) AS total ${fromSql} ${whereSql}`, MANUAL_QUEUE_MAX_EXEC_MS), params);
+            report.total = Number(countRow?.total || 0);
+            report.to_update = report.total;
+            if (dryRun) return res.json(result());
+            const actor = await resolveActorDisplayName(req);
+            const [rows] = await db.query(withMaxExecutionTime(
+                `SELECT e.id, e.my_site_id, e.my_product_id, e.competitor_site_id,
+                    COALESCE(mp.sku, pm.my_sku) AS mp_sku
+                 ${fromSql} ${whereSql} ORDER BY e.id ASC`, MANUAL_QUEUE_MAX_EXEC_MS), params);
+            report.total = rows.length;
+            report.to_update = rows.length;
+            // Use the exact same locked tuple mutation as the row action. Each row
+            // commits archive + queue removal together; retries preserve archive metadata.
+            for (const row of rows) {
+                try {
+                    const identity = parseManualQueueRowIdentity({ exclusion_id: row.id,
+                        my_site_id: row.my_site_id, competitor_site_id: row.competitor_site_id, my_product_id: row.my_product_id });
+                    const outcome = await mutateManualQueueRow(identity, { action: 'archive', note, archiveKind, actor });
+                    if (outcome.already_applied) report.skipped++;
+                    else report.archived++;
+                } catch (e) {
+                    if (e.status === 404 || e.status === 409) report.skipped++;
+                    else {
+                        report.failed++;
+                        if (report.errors.length < 20) report.errors.push({ code: row.mp_sku || String(row.my_product_id), error: e.message });
+                    }
                 }
             }
-            const sample = rows.slice(0, 50);
-            const logValues = sample.map((row) => [
-                row.my_site_id,
-                row.my_product_id,
-                row.competitor_site_id == null ? null : row.competitor_site_id,
-                'manual_archived',
-                'Массово: после ручного сопоставления отказ — в архив',
-                JSON.stringify({
-                    exclusion_id: row.id,
-                    bulk: true,
-                    note: note || null,
-                    archived_by: actor || null,
-                    bulk_total: rows.length,
-                    reason: row.reason || null,
-                    archive_kind: archiveKind,
-                }).slice(0, 60000)
-            ]);
-            if (logValues.length) {
-                await db.query(
-                    `INSERT INTO match_product_log (my_site_id, my_product_id, competitor_site_id, event, message, detail_json)
-                     VALUES ?`,
-                    [logValues]
-                );
-            }
-            if (rows.length > sample.length) {
-                await appendMatchProductLog(db, {
-                    my_site_id: filters.mySiteId,
-                    my_product_id: sample[0] ? sample[0].my_product_id : null,
-                    competitor_site_id: filters.compId,
-                    event: 'manual_archived_bulk',
-                    message: `Массово в архив: ${rows.length} строк очереди (в лог товаров — первые ${sample.length})`,
-                    detail: {
-                        bulk: true,
-                        archived: rows.length,
-                        logged_samples: sample.length,
-                        note: note || null,
-                        archived_by: actor || null,
-                        filters: filterMeta
-                    }
-                });
-            }
-            return res.json({
-                success: true,
-                archived: rows.length,
-                duration_sec: Number(((Date.now() - t0) / 1000).toFixed(2)),
-                filters: filterMeta
-            });
+            manualQueueCountCache.clear();
+            return res.json(result());
         } catch (e) {
-            return res.status(500).json({ error: e.message });
+            manualQueueCountCache.clear();
+            return res.status(500).json({ ...result(), success: false, error: e.message });
         }
     });
 
-    router.delete('/manual-queue/:id', async (req, res) => {
-        const id = parseInt(String(req.params.id || '').trim(), 10);
-        if (!Number.isFinite(id) || id < 1) return res.status(400).json({ error: 'bad id' });
+    function parseManualQueueRowIdentity(body = {}) {
+        const fail = (status, message) => { const e = new Error(message); e.status = status; throw e; };
+        const positiveId = v => /^\d+$/.test(String(v == null ? '' : v).trim()) && Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : null;
+        const keys = ['my_site_id', 'competitor_site_id', 'my_product_id'];
+        const hasTuple = keys.some(k => body[k] != null);
+        const tuple = keys.map(k => positiveId(body[k]));
+        const id = positiveId(body.exclusion_id);
+        if (hasTuple && tuple.some(v => v == null)) fail(400, 'my_site_id, competitor_site_id и my_product_id обязательны вместе');
+        if (!hasTuple && !id) fail(400, 'Укажите exclusion_id или полную идентичность строки очереди');
+        return { id, tuple: hasTuple ? tuple : null };
+    }
+
+    // An exclusion ID can disappear/reappear between rendering and clicking. The
+    // tuple is durable; never recover it by SKU (several products can share one).
+    async function mutateManualQueueRow(identity, { action, note, competitorSku, competitorName, archiveKind, actor }) {
+        const fail = (status, message) => { const e = new Error(message); e.status = status; throw e; };
+        const conn = await db.getConnection();
         try {
-            await ensureMatchLaneTables();
-            const [r] = await db.query('SELECT my_site_id, my_product_id, competitor_site_id FROM match_exclusion WHERE id = ? LIMIT 1', [id]);
-            if (!r.length) return res.status(404).json({ error: 'Не найдено' });
-            await db.query('DELETE FROM match_exclusion WHERE id = ?', [id]);
-            await appendMatchProductLog(db, {
-                my_site_id: r[0].my_site_id,
-                my_product_id: r[0].my_product_id,
-                competitor_site_id: r[0].competitor_site_id,
-                event: 'exclusion_cleared',
-                message: 'Строка удалена из ручной очереди — товар снова участвует в авто-сопоставлении',
-                detail: { exclusion_id: id }
-            });
-            return res.json({ success: true });
+            await conn.beginTransaction();
+            let tuple = identity.tuple;
+            if (identity.id) {
+                const [rows] = await conn.query(
+                    'SELECT id, my_site_id, competitor_site_id, my_product_id FROM match_exclusion WHERE id = ? LIMIT 1', [identity.id]
+                );
+                if (rows.length) {
+                    const found = [rows[0].my_site_id, rows[0].competitor_site_id, rows[0].my_product_id].map(Number);
+                    if (tuple && tuple.some((v, i) => v !== found[i])) fail(409, 'Идентичность строки очереди изменилась; обновите список');
+                    tuple = found;
+                }
+            }
+            if (!tuple) fail(404, 'Строка очереди не найдена');
+            // Stable parent lock serializes two clicks even after the exclusion
+            // has been deleted; a lock on the transient exclusion alone cannot.
+            const [products] = await conn.query(
+                'SELECT id FROM my_products WHERE site_id = ? AND id = ? LIMIT 1 FOR UPDATE', [tuple[0], tuple[2]]
+            );
+            if (!products.length) fail(404, 'Товар очереди не найден на выбранном сайте');
+            const where = 'my_site_id = ? AND competitor_site_id = ? AND my_product_id = ?';
+            const [queue] = await conn.query(`SELECT id FROM match_exclusion WHERE ${where} FOR UPDATE`, tuple);
+            const [archived] = await conn.query(`SELECT id, archive_kind FROM match_manual_archive WHERE ${where} FOR UPDATE`, tuple);
+            let alreadyApplied = !queue.length;
+            if (action === 'archive') {
+                if (!queue.length && !archived.length) fail(404, 'Строка очереди не найдена');
+                alreadyApplied = archived.length > 0;
+                if (!archived.length) {
+                    await conn.query(
+                        `INSERT INTO match_manual_archive
+                         (my_site_id, competitor_site_id, my_product_id, competitor_sku, competitor_name, note, archived_by, archive_kind)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [...tuple, competitorSku || null, competitorName || null, note || null, actor || null, archiveKind]
+                    );
+                }
+            }
+            if (queue.length) await conn.query(`DELETE FROM match_exclusion WHERE ${where}`, tuple);
+            if (!alreadyApplied) {
+                await appendMatchProductLog(conn, {
+                    my_site_id: tuple[0], competitor_site_id: tuple[1], my_product_id: tuple[2],
+                    event: action === 'archive' ? 'manual_archived' : 'exclusion_cleared',
+                    message: action === 'archive'
+                        ? (archiveKind === 'markets' ? 'После ручного сопоставления — в архив как товар для маркетов' : 'После ручного сопоставления отказ — в архив')
+                        : 'Строка удалена из ручной очереди — товар снова участвует в авто-сопоставлении',
+                    detail: { exclusion_id: identity.id, note: note || null, competitor_sku: competitorSku, competitor_name: competitorName, archived_by: actor, archive_kind: archiveKind }
+                });
+            }
+            await conn.commit();
+            return { success: true, already_applied: alreadyApplied,
+                ...(action === 'archive' ? { archive_kind: archived[0]?.archive_kind || archiveKind } : {}) };
         } catch (e) {
-            return res.status(500).json({ error: e.message });
+            await conn.rollback();
+            throw e;
+        } finally {
+            conn.release();
+        }
+    }
+
+    router.delete('/manual-queue/:id', async (req, res) => {
+        try {
+            const identity = parseManualQueueRowIdentity({ ...req.query, exclusion_id: req.params.id });
+            await ensureMatchLaneTables();
+            return res.json(await mutateManualQueueRow(identity, { action: 'return' }));
+        } catch (e) {
+            return res.status(e.status || 500).json({ error: e.message });
         }
     });
 
@@ -5210,63 +5254,19 @@ module.exports = (db, settings) => {
     });
 
     router.post('/manual-match/archive', async (req, res) => {
-        const exclusionId = parseInt(String(req.body.exclusion_id || '').trim(), 10);
-        const note = String(req.body.note || '').trim().slice(0, 500);
-        const competitorSku = String(req.body.competitor_sku || '').trim().slice(0, 255);
-        const competitorName = String(req.body.competitor_name || '').trim().slice(0, 500);
-        const archiveKind = normalizeArchiveKind(req.body.archive_kind || req.body.kind || 'archive');
-        if (!Number.isFinite(exclusionId) || exclusionId < 1) return res.status(400).json({ error: 'exclusion_id обязателен' });
         try {
+            const identity = parseManualQueueRowIdentity(req.body);
             await ensureMatchLaneTables();
             const actor = await resolveActorDisplayName(req);
-            const [rows] = await db.query(
-                `SELECT id, my_site_id, competitor_site_id, my_product_id FROM match_exclusion WHERE id = ? LIMIT 1`,
-                [exclusionId]
-            );
-            if (!rows.length) return res.status(404).json({ error: 'Строка очереди не найдена' });
-            const e0 = rows[0];
-            await db.query(
-                `INSERT INTO match_manual_archive
-                    (my_site_id, competitor_site_id, my_product_id, competitor_sku, competitor_name, note, archived_by, archive_kind)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE
-                   competitor_sku = COALESCE(VALUES(competitor_sku), competitor_sku),
-                   competitor_name = COALESCE(VALUES(competitor_name), competitor_name),
-                   note = COALESCE(VALUES(note), note),
-                   archived_by = COALESCE(VALUES(archived_by), archived_by),
-                   archive_kind = VALUES(archive_kind)`,
-                [
-                    e0.my_site_id,
-                    e0.competitor_site_id,
-                    e0.my_product_id,
-                    competitorSku || null,
-                    competitorName || null,
-                    note || null,
-                    actor || null,
-                    archiveKind,
-                ]
-            );
-            await db.query('DELETE FROM match_exclusion WHERE id = ?', [exclusionId]);
-            await appendMatchProductLog(db, {
-                my_site_id: e0.my_site_id,
-                my_product_id: e0.my_product_id,
-                competitor_site_id: e0.competitor_site_id,
-                event: 'manual_archived',
-                message:
-                    archiveKind === 'markets'
-                        ? 'После ручного сопоставления — в архив как товар для маркетов'
-                        : 'После ручного сопоставления отказ — в архив',
-                detail: {
-                    note: note || null,
-                    competitor_sku: competitorSku,
-                    competitor_name: competitorName,
-                    archived_by: actor || null,
-                    archive_kind: archiveKind,
-                },
-            });
-            return res.json({ success: true, archive_kind: archiveKind });
+            return res.json(await mutateManualQueueRow(identity, {
+                action: 'archive', actor,
+                note: String(req.body.note || '').trim().slice(0, 500),
+                competitorSku: String(req.body.competitor_sku || '').trim().slice(0, 255),
+                competitorName: String(req.body.competitor_name || '').trim().slice(0, 500),
+                archiveKind: normalizeArchiveKind(req.body.archive_kind || req.body.kind || 'archive')
+            }));
         } catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(e.status || 500).json({ error: e.message });
         }
     });
 

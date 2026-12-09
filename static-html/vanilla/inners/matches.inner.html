@@ -695,13 +695,27 @@
                     <option value="rejected">Авто-совпадение вы отклонили</option>
                   </select>
                 </div>
+                <div class="col-12 col-sm-6 col-md-3">
+                  <label class="form-label mb-0 small text-uppercase text-muted" for="dg-manual-queue-stock-position">Складская позиция</label>
+                  <select class="form-select form-select-sm" id="dg-manual-queue-stock-position">
+                    <option value="">Все</option><option value="yes">Да</option><option value="no">Нет</option>
+                  </select>
+                </div>
+                <div class="col-6 col-md-2">
+                  <label class="form-label mb-0 small text-uppercase text-muted" for="dg-manual-queue-stock-min">Остаток от</label>
+                  <input type="text" inputmode="decimal" class="form-control form-control-sm" id="dg-manual-queue-stock-min" placeholder="Без границы" />
+                </div>
+                <div class="col-6 col-md-2">
+                  <label class="form-label mb-0 small text-uppercase text-muted" for="dg-manual-queue-stock-max">Остаток до</label>
+                  <input type="text" inputmode="decimal" class="form-control form-control-sm" id="dg-manual-queue-stock-max" placeholder="Без границы" />
+                </div>
                 <div class="col-12 col-sm-6 col-md-5 col-lg-4 d-flex flex-wrap align-items-end gap-2">
                   <button
                     type="button"
                     class="btn btn-sm btn-outline-danger text-nowrap"
                     id="dg-manual-queue-return-all"
                     data-dg-notify-start="Готовим возврат всей очереди в авто…"
-                    data-dg-tooltip="Удалить из очереди все строки по текущим фильтрам (мой сайт, конкурент, поиск, причина). Перед удалением — подтверждение в модалке."
+                    data-dg-tooltip="Удалить из очереди все строки по текущим фильтрам (мой сайт, конкурент, поиск, причина, остаток). Перед удалением — подтверждение в модалке."
                   >
                     Вернуть все в авто
                   </button>
@@ -714,6 +728,7 @@
                   >
                     В архив все
                   </button>
+                  <button type="button" class="btn btn-sm btn-outline-dark text-nowrap" id="dg-manual-queue-markets-all" data-dg-notify-start="Готовим перенос очереди в Маркеты…" data-dg-tooltip="Все строки по применённым фильтрам — в архив с типом Маркеты. Без создания товаров в CMS.">Товар для маркетов — все</button>
                 </div>
                 <div class="col-12 col-sm-12 col-md-3 col-lg-2 d-flex flex-wrap align-items-end gap-2 justify-content-md-end">
                   <div class="text-muted small" id="dg-manual-queue-page-hint">Страница 1/1</div>
@@ -721,12 +736,13 @@
                   <button type="button" class="btn btn-sm btn-outline-secondary" id="dg-manual-queue-next">Вперёд</button>
                 </div>
               </div>
+              <div id="dg-manual-queue-action-log" class="alert alert-info d-none mb-2" role="status" aria-live="polite"></div>
               <p class="small text-muted mb-2 lh-base" id="dg-manual-queue-actions-legend">
                 <strong>Действия в строке:</strong>
                 <span class="text-body-secondary">«События»</span> — таблица событий под строкой (повторное нажатие сворачивает);
                 <span class="text-body-secondary">«Найти по конкуренту»</span> — поиск в прайсе под строкой, ссылки «Мой товар» / «Конкурент» / «Оба», выбор результата и «Подтвердить вручную» в том же блоке;
                 <span class="text-body-secondary">«Вернуть в авто»</span> — у «отклонили» снова включает товар в авто; у «не нашло» только убирает строку из списка (следующий прогон и так её проверит);
-                <span class="text-body-secondary">«Вернуть все в авто»</span> / <span class="text-body-secondary">«В архив все»</span> (у фильтра «Причина») — то же для <em>всех</em> строк по текущим фильтрам (с подтверждением);
+                <span class="text-body-secondary">«Вернуть все в авто»</span> / <span class="text-body-secondary">«В архив все»</span> / <span class="text-body-secondary">«Товар для маркетов — все»</span> (у фильтра «Причина») — то же для <em>всех</em> строк по текущим фильтрам (с подтверждением);
                 <span class="text-body-secondary">«В архив»</span> — отказ от ручной привязки, тип «Архив» на шаге&nbsp;4;
                 <span class="text-body-secondary">«Товар для маркетов»</span> — то же в архив, но с типом «Маркеты».
               </p>
@@ -749,13 +765,14 @@
                       </th>
                       <th>Конкурент</th>
                       <th>Наш товар</th>
+                      <th>Остаток</th>
                       <th>Обновлено</th>
                       <th style="min-width: 360px">Действия</th>
                     </tr>
                   </thead>
                   <tbody id="dg-manual-queue-tbody">
                     <tr>
-                      <td colspan="5" class="text-muted small">Выберите «Мой сайт (список)» в блоке «Совпадения» — очередь подгрузится автоматически; при смене конкурента нажмите «Применить».</td>
+                      <td colspan="6" class="text-muted small">Выберите «Мой сайт (список)» в блоке «Совпадения» — очередь подгрузится автоматически; при смене конкурента нажмите «Применить».</td>
                     </tr>
                   </tbody>
                 </table>
