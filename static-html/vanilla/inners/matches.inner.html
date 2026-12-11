@@ -723,10 +723,10 @@
                     type="button"
                     class="btn btn-sm btn-outline-dark text-nowrap"
                     id="dg-manual-queue-archive-all"
-                    data-dg-notify-start="Готовим перенос очереди в архив…"
-                    data-dg-tooltip="Перенести в архив (шаг 4) все строки очереди по текущим фильтрам. Перед переносом — подтверждение в модалке."
+                    data-dg-notify-start="Готовим перенос очереди в архив для менеджеров…"
+                    data-dg-tooltip="Перенести в архив для менеджеров (шаг 4) все строки очереди по текущим фильтрам. Перед переносом — подтверждение в модалке."
                   >
-                    В архив все
+                    В архив для менеджеров — все
                   </button>
                   <button type="button" class="btn btn-sm btn-outline-dark text-nowrap" id="dg-manual-queue-markets-all" data-dg-notify-start="Готовим перенос очереди в Маркеты…" data-dg-tooltip="Все строки по применённым фильтрам — в архив с типом Маркеты. Без создания товаров в CMS.">Товар для маркетов — все</button>
                 </div>
@@ -742,8 +742,8 @@
                 <span class="text-body-secondary">«События»</span> — таблица событий под строкой (повторное нажатие сворачивает);
                 <span class="text-body-secondary">«Найти по конкуренту»</span> — поиск в прайсе под строкой, ссылки «Мой товар» / «Конкурент» / «Оба», выбор результата и «Подтвердить вручную» в том же блоке;
                 <span class="text-body-secondary">«Вернуть в авто»</span> — у «отклонили» снова включает товар в авто; у «не нашло» только убирает строку из списка (следующий прогон и так её проверит);
-                <span class="text-body-secondary">«Вернуть все в авто»</span> / <span class="text-body-secondary">«В архив все»</span> / <span class="text-body-secondary">«Товар для маркетов — все»</span> (у фильтра «Причина») — то же для <em>всех</em> строк по текущим фильтрам (с подтверждением);
-                <span class="text-body-secondary">«В архив»</span> — отказ от ручной привязки, тип «Архив» на шаге&nbsp;4;
+                <span class="text-body-secondary">«Вернуть все в авто»</span> / <span class="text-body-secondary">«В архив для менеджеров — все»</span> / <span class="text-body-secondary">«Товар для маркетов — все»</span> (у фильтра «Причина») — то же для <em>всех</em> строк по текущим фильтрам (с подтверждением);
+                <span class="text-body-secondary">«В архив для менеджеров»</span> — отказ от ручной привязки, тип «Архив» на шаге&nbsp;4;
                 <span class="text-body-secondary">«Товар для маркетов»</span> — то же в архив, но с типом «Маркеты».
               </p>
               <p
@@ -919,6 +919,118 @@
             </div>
           </div>
 
+          <div class="main-card mb-3 card">
+            <div class="card-header d-flex align-items-center justify-content-between gap-2 flex-wrap">
+              <div class="d-flex align-items-center gap-2">
+                <i class="header-icon pe-7s-shopbag icon-gradient bg-plum-plate me-2"></i>
+                <span>Товары для маркетов — авто больше не проверяет</span>
+                <span class="badge bg-light text-muted border ms-2 d-none d-md-inline">Шаг 5</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-outline-secondary flex-shrink-0" id="dg-matches-step5-toggle">Свернуть</button>
+            </div>
+            <div class="card-body">
+              <div id="dg-matches-step5-body">
+                <p class="small text-muted mb-2">
+                  Сюда попадают товары, отправленные кнопкой <strong>«Товар для маркетов»</strong> (или «Товар для маркетов — все») на шаге&nbsp;3.
+                  Автопрогон их пропускает. Здесь можно поискать пару по конкуренту, вернуть товар в авто-сопоставление или перевести в <strong>«Архив для менеджеров»</strong>.
+                  Фильтры «Мой сайт» / «Конкурент» — из блока «Совпадения» выше. Таблица обновляется по «Применить».
+                </p>
+                <div class="row g-2 align-items-end mb-2">
+                  <div class="col-12 col-lg-5">
+                    <label class="form-label mb-0 small text-uppercase text-muted" for="dg-manual-markets-search">Поиск в товарах для маркетов</label>
+                    <input
+                      type="text"
+                      class="form-control"
+                      id="dg-manual-markets-search"
+                      placeholder="SKU, название, заметка, кто перенёс…"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="col-12 col-lg-5">
+                    <label class="form-label mb-0 small text-uppercase text-muted" for="dg-manual-markets-category-btn">Родительские категории</label>
+                    <div class="dropdown w-100">
+                      <button
+                        type="button"
+                        class="btn btn-outline-secondary dg-vanilla-dropdown-toggle w-100 text-start text-truncate"
+                        id="dg-manual-markets-category-btn"
+                        aria-expanded="false"
+                        aria-haspopup="true"
+                        title="Множественный выбор: отметьте несколько корней каталога, вверху списка — поиск. Таблица обновится после «Применить»."
+                      >
+                        <span id="dg-manual-markets-category-label">Все</span>
+                      </button>
+                      <div
+                        class="dropdown-menu p-2"
+                        id="dg-manual-markets-category-menu"
+                        style="width: min(420px, calc(100vw - 1.5rem))"
+                      >
+                        <input
+                          type="search"
+                          class="form-control mb-2"
+                          id="dg-manual-markets-category-q"
+                          placeholder="Найти категорию"
+                          autocomplete="off"
+                        />
+                        <div id="dg-manual-markets-category-list" style="max-height: 280px; overflow: auto"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="col-12 col-sm-6 col-lg-2 d-flex flex-wrap gap-2 align-items-end">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-primary"
+                      id="dg-manual-markets-refresh"
+                      data-dg-notify-start="Применяем фильтры товаров для маркетов…"
+                      data-dg-tooltip="Применить поиск и родительскую категорию. Enter в поле поиска — то же действие."
+                    >
+                      <i class="pe-7s-search me-1"></i>Применить
+                    </button>
+                  </div>
+                </div>
+                <div class="row g-2 align-items-end mb-2">
+                  <div class="col-12 col-sm-6 col-md-4 col-lg-3">
+                    <label class="form-label mb-0 small text-uppercase text-muted" for="dg-manual-markets-limit">На странице</label>
+                    <select
+                      class="form-select form-select-sm"
+                      id="dg-manual-markets-limit"
+                      title="Сколько строк загружать за раз (на сервере до 300)."
+                    >
+                      <option value="50">50</option>
+                      <option value="100" selected>100</option>
+                      <option value="200">200</option>
+                    </select>
+                  </div>
+                  <div class="col-12 col-sm-6 col-md-8 col-lg-9 d-flex flex-wrap align-items-end gap-2 justify-content-sm-end">
+                    <div class="text-muted small" id="dg-manual-markets-page-hint">Страница 1/1</div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="dg-manual-markets-prev">Назад</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="dg-manual-markets-next">Вперёд</button>
+                  </div>
+                </div>
+                <p class="small text-body-secondary mb-2 fw-semibold lh-sm" id="dg-manual-markets-count" aria-live="polite">Товары для маркетов: —</p>
+                <div class="table-responsive">
+                  <table id="dg-manual-markets-table" class="table table-sm table-hover table-bordered mb-0">
+                    <thead class="table-light">
+                      <tr>
+                        <th>Конкурент</th>
+                        <th>Наш товар</th>
+                        <th title="Родительская (корневая) категория каталога нашего сайта.">Категория</th>
+                        <th>SKU / название конк. (на момент отказа)</th>
+                        <th>Заметка</th>
+                        <th style="width: 190px">Кто и когда перенёс</th>
+                        <th style="width: 240px">Действия</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dg-manual-markets-tbody">
+                      <tr>
+                        <td colspan="7" class="text-muted small">Пусто.</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div
             id="dg-matches-clear-pending-overlay"
             class="dg-matches-confirm-overlay"
@@ -1067,7 +1179,7 @@
             <div class="dg-matches-confirm-backdrop" id="dg-manual-queue-archive-all-backdrop"></div>
             <div class="dg-matches-confirm-panel card shadow-lg border-0">
               <div class="card-header">
-                <div class="fw-semibold" id="dg-manual-queue-archive-all-title">В архив все?</div>
+                <div class="fw-semibold" id="dg-manual-queue-archive-all-title">В архив для менеджеров — все?</div>
               </div>
               <div class="card-body">
                 <p class="mb-2" id="dg-manual-queue-archive-all-text"></p>
@@ -1090,9 +1202,9 @@
                   type="button"
                   class="btn btn-dark"
                   id="dg-manual-queue-archive-all-ok"
-                  data-dg-notify-start="Переносим очередь в архив…"
+                  data-dg-notify-start="Переносим очередь в архив для менеджеров…"
                 >
-                  В архив все
+                  В архив для менеджеров — все
                 </button>
               </div>
             </div>

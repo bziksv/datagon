@@ -24,6 +24,7 @@ const { restJson, credsFromSettings } = require('../lib/planfixClient');
 const pf = require('../lib/opsSheetPlanfix');
 const { getOpsPlanfixSyncMeta } = require('../lib/opsSheetPlanfixSyncRevision');
 const { recordDatagonActivity } = require('../lib/datagonActivity');
+const { fetchWorkScheduleSalariesForYear } = require('../lib/datagonOpsSheetSalary');
 
 const SALES_SPECIALTY_NAME = 'Менеджер по продажам';
 const MIN_YEAR = 2019;
@@ -97,6 +98,13 @@ function canWrite(req) {
 /** F-OPS-01: ops-sheet=view не отдаёт персональный ФОТ / премии / маржу после ФОТ. */
 const OPS_PAYROLL_KEY_SET = new Set([
     'salary',
+    'salary_auto',
+    'salary_is_manual',
+    'salary_source',
+    'salary_worked_days',
+    'salary_norm_days',
+    'salary_rate',
+    'salary_pay_type',
     'bonus_past',
     'bonus_past_auto',
     'bonus_past_is_manual',
@@ -242,6 +250,13 @@ async function ensureSchema(db) {
     try {
         await db.query(
             'ALTER TABLE dg_ops_sheet_manual ADD COLUMN bonus_past_manual TINYINT NOT NULL DEFAULT 0'
+        );
+    } catch (e) {
+        if (!(e && (e.errno === 1060 || /duplicate column/i.test(String(e.message || ''))))) throw e;
+    }
+    try {
+        await db.query(
+            'ALTER TABLE dg_ops_sheet_manual ADD COLUMN salary_manual TINYINT NOT NULL DEFAULT 0'
         );
     } catch (e) {
         if (!(e && (e.errno === 1060 || /duplicate column/i.test(String(e.message || ''))))) throw e;
@@ -688,7 +703,7 @@ async function fetchMonthAggregates(db, year, managerIds) {
 async function loadManualMap(db, year) {
     const [rows] = await db.query(
         `SELECT year, month, manager_user_id, applications_count, coefficient,
-                bonus_past, bonus_past_manual, salary
+                bonus_past, bonus_past_manual, salary, salary_manual
            FROM dg_ops_sheet_manual
           WHERE year = ?`,
         [year]
@@ -706,9 +721,22 @@ async function loadManualMap(db, year) {
             bonus_past: r.bonus_past != null ? Number(r.bonus_past) : null,
             bonus_past_manual: Number(r.bonus_past_manual) === 1 ? 1 : 0,
             salary: r.salary != null ? Number(r.salary) : null,
+            salary_manual: Number(r.salary_manual) === 1 ? 1 : 0,
         };
     });
     return map;
+}
+
+function salaryOptsFromAutoMap(salaryAutoMap, key, salaryManual) {
+    const sal = (salaryAutoMap || {})[key] || null;
+    return {
+        salary_auto: sal && sal.base_salary != null ? sal.base_salary : null,
+        salary_manual: Number(salaryManual) === 1 ? 1 : 0,
+        salary_worked_days: sal && sal.active ? sal.worked_days : null,
+        salary_norm_days: sal && sal.active ? sal.norm_days : null,
+        salary_rate: sal && sal.active ? sal.salary_rate : null,
+        salary_pay_type: sal && sal.active ? sal.pay_type : null,
+    };
 }
 
 function emptyShippedBonusCell() {
@@ -918,10 +946,20 @@ function manualWithApps(manual, appsLocal) {
     return m;
 }
 
-function buildYearSnapshot(managers, year, aggregates, plans, manualMap, planfixLocal, bonusPastMap) {
+function buildYearSnapshot(
+    managers,
+    year,
+    aggregates,
+    plans,
+    manualMap,
+    planfixLocal,
+    bonusPastMap,
+    salaryAutoMap
+) {
     const months = [];
     const localMap = planfixLocal || {};
     const bpMap = bonusPastMap || {};
+    const salMap = salaryAutoMap || {};
     for (let month = 1; month <= 12; month += 1) {
         const rows = managers.map((mgr) => {
             const key = `${mgr.id}:${month}`;
@@ -950,15 +988,18 @@ function buildYearSnapshot(managers, year, aggregates, plans, manualMap, planfix
                     pct_mp: pctMp,
                 },
                 manual,
-                {
-                    year,
-                    month,
-                    bonus_past_auto: bp.sum,
-                    bonus_past_manual: manBase.bonus_past_manual,
-                    bonus_past_orders_count: bp.count,
-                    bonus_past_from_past: bp.sum_past,
-                    bonus_past_from_current: bp.sum_current,
-                }
+                Object.assign(
+                    {
+                        year,
+                        month,
+                        bonus_past_auto: bp.sum,
+                        bonus_past_manual: manBase.bonus_past_manual,
+                        bonus_past_orders_count: bp.count,
+                        bonus_past_from_past: bp.sum_past,
+                        bonus_past_from_current: bp.sum_current,
+                    },
+                    salaryOptsFromAutoMap(salMap, key, manBase.salary_manual)
+                )
             );
         });
         months.push({
@@ -4007,11 +4048,12 @@ function opsSheetRouterFactory(db, appSettings) {
             const snapshotsByYear = {};
             await Promise.all(
                 yearsDesc.map(async (y) => {
-                    const [aggregates, manualMap, pfApps, bonusPastMap] = await Promise.all([
+                    const [aggregates, manualMap, pfApps, bonusPastMap, salaryAutoMap] = await Promise.all([
                         fetchMonthAggregates(db, y, mids),
                         loadManualMap(db, y),
                         fetchPlanfixAppCounts(db, y, managers),
                         fetchBonusPastByShipped(db, y, mids),
+                        fetchWorkScheduleSalariesForYear(db, y, mids),
                     ]);
                     snapshotsByYear[y] = buildYearSnapshot(
                         managers,
@@ -4020,7 +4062,8 @@ function opsSheetRouterFactory(db, appSettings) {
                         plans,
                         manualMap,
                         pfApps.countsLocal || {},
-                        bonusPastMap
+                        bonusPastMap,
+                        salaryAutoMap
                     );
                 })
             );
@@ -4249,12 +4292,13 @@ function opsSheetRouterFactory(db, appSettings) {
             const year = normYear(req.query.year, currentYear());
             const managers = await listSalesManagers(db, { includeArchived: true });
             const mids = managers.map((m) => m.id);
-            const [aggregates, plans, manualMap, pfApps, bonusPastMap] = await Promise.all([
+            const [aggregates, plans, manualMap, pfApps, bonusPastMap, salaryAutoMap] = await Promise.all([
                 fetchMonthAggregates(db, year, mids),
                 loadPlans(db),
                 loadManualMap(db, year),
                 fetchPlanfixAppCounts(db, year, managers),
                 fetchBonusPastByShipped(db, year, mids),
+                fetchWorkScheduleSalariesForYear(db, year, mids),
             ]);
             let months = buildYearSnapshot(
                 managers,
@@ -4263,7 +4307,8 @@ function opsSheetRouterFactory(db, appSettings) {
                 plans,
                 manualMap,
                 pfApps.countsLocal || {},
-                bonusPastMap
+                bonusPastMap,
+                salaryAutoMap
             );
             const write = canWrite(req);
             if (!write) months = deepRedactOpsPayroll(months);
@@ -4307,7 +4352,7 @@ function opsSheetRouterFactory(db, appSettings) {
             }
 
             const [existingRows] = await db.query(
-                `SELECT applications_count, coefficient, bonus_past, bonus_past_manual, salary
+                `SELECT applications_count, coefficient, bonus_past, bonus_past_manual, salary, salary_manual
                    FROM dg_ops_sheet_manual
                   WHERE year = ? AND month = ? AND manager_user_id = ?
                   LIMIT 1`,
@@ -4327,6 +4372,17 @@ function opsSheetRouterFactory(db, appSettings) {
                     bonusPastManual = 1;
                 }
             }
+            let salaryManual =
+                prev.salary_manual != null ? (Number(prev.salary_manual) === 1 ? 1 : 0) : 0;
+            let nextSalary = prev.salary != null ? Number(prev.salary) : null;
+            if (patch.salary !== undefined) {
+                nextSalary = patch.salary;
+                if (patch.salary == null) {
+                    salaryManual = 0;
+                } else {
+                    salaryManual = 1;
+                }
+            }
             const next = {
                 applications_count:
                     prev.applications_count != null
@@ -4340,24 +4396,21 @@ function opsSheetRouterFactory(db, appSettings) {
                           : null,
                 bonus_past: nextBonusPast,
                 bonus_past_manual: bonusPastManual,
-                salary:
-                    patch.salary !== undefined
-                        ? patch.salary
-                        : prev.salary != null
-                          ? Number(prev.salary)
-                          : null,
+                salary: nextSalary,
+                salary_manual: salaryManual,
             };
 
             const actor = actorId(req);
             await db.query(
                 `INSERT INTO dg_ops_sheet_manual
-                    (year, month, manager_user_id, coefficient, bonus_past, bonus_past_manual, salary, updated_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (year, month, manager_user_id, coefficient, bonus_past, bonus_past_manual, salary, salary_manual, updated_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
                     coefficient = VALUES(coefficient),
                     bonus_past = VALUES(bonus_past),
                     bonus_past_manual = VALUES(bonus_past_manual),
                     salary = VALUES(salary),
+                    salary_manual = VALUES(salary_manual),
                     updated_by = VALUES(updated_by)`,
                 [
                     year,
@@ -4367,17 +4420,19 @@ function opsSheetRouterFactory(db, appSettings) {
                     next.bonus_past,
                     next.bonus_past_manual,
                     next.salary,
+                    next.salary_manual,
                     actor,
                 ]
             );
 
             const allMids = managers.map((m) => m.id);
-            const [allAgg, plans, manualMap, pfApps, bonusPastMap] = await Promise.all([
+            const [allAgg, plans, manualMap, pfApps, bonusPastMap, salaryAutoMap] = await Promise.all([
                 fetchMonthAggregates(db, year, allMids),
                 loadPlans(db),
                 loadManualMap(db, year),
                 fetchPlanfixAppCounts(db, year, managers),
                 fetchBonusPastByShipped(db, year, allMids),
+                fetchWorkScheduleSalariesForYear(db, year, allMids),
             ]);
             const monthRows = managers.map((m) => {
                 const k = `${m.id}:${month}`;
@@ -4398,15 +4453,18 @@ function opsSheetRouterFactory(db, appSettings) {
                     a,
                     p,
                     manualWithApps(manBase, (pfApps.countsLocal || {})[k] || 0),
-                    {
-                        year,
-                        month,
-                        bonus_past_auto: bp.sum,
-                        bonus_past_manual: manBase.bonus_past_manual,
-                        bonus_past_orders_count: bp.count,
-                        bonus_past_from_past: bp.sum_past,
-                        bonus_past_from_current: bp.sum_current,
-                    }
+                    Object.assign(
+                        {
+                            year,
+                            month,
+                            bonus_past_auto: bp.sum,
+                            bonus_past_manual: manBase.bonus_past_manual,
+                            bonus_past_orders_count: bp.count,
+                            bonus_past_from_past: bp.sum_past,
+                            bonus_past_from_current: bp.sum_current,
+                        },
+                        salaryOptsFromAutoMap(salaryAutoMap, k, manBase.salary_manual)
+                    )
                 );
             });
             const row = monthRows.find((r) => Number(r.manager_user_id) === mid);

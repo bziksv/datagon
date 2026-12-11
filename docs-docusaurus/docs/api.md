@@ -2525,8 +2525,8 @@ CSV UTF-8 с BOM по текущему фильтру.
 - Полный свод по **всем** менеджерам специальности «Менеджер по продажам» для любого, у кого страница не `hidden` (без ограничения «только своя таблица»).
 - Режим **`view`** — только чтение; **`full`** — правка ручных ячеек (`PUT /manual`) и синк/маппинг Planfix.
 - Auto-метрики из `dg_manager_sales_rows` (credit = `COALESCE(handed_to_user_id, manager_user_id)`, `archived_at IS NULL`, месяц из `paid_at`) и планов `dg_manager_sales_plans`.
-- Ручные поля в `dg_ops_sheet_manual`: `bonus_past` (+ флаг `bonus_past_manual`), `salary` (поле `coefficient` в БД остаётся, в UI колонки нет).
-- **С октября 2026** (`ops_auto_from: { year: 2026, month: 10 }`): `bonus_current` = `SUM(diff)×%МП` по credit-менеджеру за месяц — **все** продажи (отгруженные и нет, включая переданные от других). `bonus_past` по умолчанию = SUM(`bonus`) всех отгрузок месяца (`shipped_at` в месяце листа, статус Отгружен/Частично): и с `paid_at` в прошлых месяцах, и в текущем. В ответе: `bonus_past_from_past` / `bonus_past_from_current`. Ручной ввод — `bonus_past_manual=1`; очистка → авто. До октября 2026 — архив.
+- Ручные поля / override в `dg_ops_sheet_manual`: `bonus_past` (+ `bonus_past_manual`), `salary` (+ `salary_manual`) (поле `coefficient` в БД остаётся, в UI колонки нет).
+- **С октября 2026** (`ops_auto_from: { year: 2026, month: 10 }`): `bonus_current` = `SUM(diff)×%МП` по credit-менеджеру за месяц — **все** продажи (отгруженные и нет, включая переданные от других). `bonus_past` по умолчанию = SUM(`bonus`) всех отгрузок месяца (`shipped_at` в месяце листа, статус Отгружен/Частично): и с `paid_at` в прошлых месяцах, и в текущем. В ответе: `bonus_past_from_past` / `bonus_past_from_current`. Ручной ввод — `bonus_past_manual=1`; очистка → авто. **`salary`** по умолчанию = оклад из графика работы (`lib/datagonOpsSheetSalary.js` → `ws_work_log` + `ws_employee_comp`, тот же base, что на `/work-schedule.html`); в ответе: `salary_auto`, `salary_is_manual`, `salary_source`, `salary_worked_days`, `salary_norm_days`, `salary_rate`, `salary_pay_type`. Ручной ввод — `salary_manual=1`; очистка → авто. До октября 2026 — архив.
 - **Кол-во заявок** (`applications_local`) — auto из локального снимка `dg_ops_planfix_tasks`: постановщик = менеджер продаж по **Planfix user id** (`assigner_id`; короткое имя без фамилии не отрывает заявки, если id раньше однозначно совпал с ФИО), иначе по ФИО. Месяц = дата создания (`Europe/Moscow`). Считаются **все** статусы, кроме: Товар получен, Заказан товар у поставщика, Поставщик, Информационное письмо, Подбор по Т.з., клиент отказался - мониторинг цен - ГБУЗ (и пустых/разделителей). Список исключений — `APP_COUNT_EXCLUDED_STATUSES` в `lib/opsSheetPlanfix.js`.
 - **Кол-во заявок (с Гугла)** (`applications_count`) — импорт цифр из Google операционного листа (колонка «Кол-во заявок») в `dg_ops_sheet_manual.applications_count` (`scripts/maintenance/import-ops-sheet-google-apps.js`).
 - **Отношение продаж к заявкам** (`apps_per_sale_local`) — `applications_local / paid_applications`.
@@ -2563,7 +2563,7 @@ Query: `year`, `month` (1–12), `manager_user_id`. Разбивка задач 
 
 ### PUT `/api/ops-sheet/manual`
 
-Body: `year`, `month`, `manager_user_id` + `bonus_past` / `salary`. Только `full`. Для `bonus_past` в авто-эре: число → ручной override (`bonus_past_manual=1`); `null`/пусто → сброс к авто. Ответ: пересчитанная `row` (+ `bonus_past_auto`, `bonus_past_is_manual`, `bonus_past_orders_count`) + `totals` месяца.
+Body: `year`, `month`, `manager_user_id` + `bonus_past` / `salary`. Только `full`. Для `bonus_past` / `salary` в авто-эре: число → ручной override (`bonus_past_manual` / `salary_manual=1`); `null`/пусто → сброс к авто. Ответ: пересчитанная `row` (+ `bonus_past_*`, `salary_auto`, `salary_is_manual`, …) + `totals` месяца.
 
 ### GET `/api/ops-sheet/bonus-past-orders`
 

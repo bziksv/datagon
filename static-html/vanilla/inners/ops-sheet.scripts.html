@@ -67,7 +67,8 @@
     avg_check: "оборот / оплаченные заявки",
     bonus_past:
       "С окт. 2026: сумма премий всех отгрузок месяца (оплата в прошлых месяцах + в текущем). Карандаш — ручной ввод; i — список заказов. До окт. 2026 — архив",
-    salary: "Ручной ввод (карандаш). Пустое значение допустимо",
+    salary:
+      "С окт. 2026 — авто из графика работы (отработанные дни). Карандаш — override; очистите ячейку, чтобы вернуть авто. До окт. 2026 — архив",
     fact_profit: "прибыль после налога − премия месяца − оклад",
     salary_paid: "оклад + премия с прошлыми месяцами",
     company_profit: "прибыль после налога − зарплата с премиями прошлых",
@@ -542,6 +543,31 @@
         badge =
           '<span class="dg-ops-src-badge dg-ops-src-auto" title="' +
           escapeHtml(tipAuto) +
+          '">авто</span>';
+      }
+    }
+    if (key === "salary" && isOpsAutoEraMonth(state.year, month)) {
+      if (row.salary_is_manual) {
+        badge =
+          '<span class="dg-ops-src-badge dg-ops-src-manual" title="Ручной ввод (очистите ячейку, чтобы вернуть авто из графика)">ручн.</span>';
+      } else {
+        var tipSal = "Авто из графика работы";
+        if (row.salary_worked_days != null || row.salary_norm_days != null) {
+          tipSal +=
+            ": отработано " +
+            (row.salary_worked_days != null ? row.salary_worked_days : "—") +
+            " из " +
+            (row.salary_norm_days != null ? row.salary_norm_days : "—");
+        }
+        if (row.salary_rate != null) {
+          tipSal +=
+            "; ставка " +
+            formatMoney(row.salary_rate) +
+            (row.salary_pay_type === "hourly" ? "/ч" : "/мес");
+        }
+        badge =
+          '<span class="dg-ops-src-badge dg-ops-src-auto" title="' +
+          escapeHtml(tipSal) +
           '">авто</span>';
       }
     }

@@ -3525,6 +3525,7 @@
 
       bindMatchesPersistedSectionCollapse(MATCHES_STEP_MANUAL_COLLAPSE_KEY, "dg-matches-step3-body", "dg-matches-step3-toggle");
       bindMatchesPersistedSectionCollapse(MATCHES_STEP_ARCHIVE_COLLAPSE_KEY, "dg-matches-step4-body", "dg-matches-step4-toggle");
+      bindMatchesPersistedSectionCollapse("datagon_matches_step5_markets_collapsed_v1", "dg-matches-step5-body", "dg-matches-step5-toggle");
 
       var dgMatchesMySiteEl = document.getElementById("dg-matches-my-site");
       if (dgMatchesMySiteEl) {
@@ -4232,6 +4233,8 @@
                   : "Сохранено как подтвержденное вручную.";
               alert(okMsg);
               loadManualQueue();
+              loadManualArchive();
+              loadManualMarkets();
               loadMatches(true);
             })
             .catch(function (e) {
@@ -4258,28 +4261,30 @@
         }
         function removeManualQueueInlineFindPanel() {
           manualFindInlineActiveSelect = null;
-          var tb = document.getElementById("dg-manual-queue-tbody");
-          if (!tb) return;
-          var det = tb.querySelector("tr.dg-manual-queue-inline-detail");
-          if (!det) return;
-          var pid = String(det.getAttribute("data-parent-exclusion-id") || "").trim();
-          det.remove();
-          if (pid) {
-            var main = tb.querySelector('tr[data-dg-manual-inline-open="' + pid + '"]');
-            if (main) {
-              main.removeAttribute("data-dg-manual-inline-open");
-              var bf = main.querySelector("[data-dg-manual-find-toggle]");
-              if (bf) {
-                bf.textContent = "Найти по конкуренту";
-                bf.setAttribute("aria-expanded", "false");
-                bf.setAttribute(
-                  "data-dg-tooltip",
-                  "Развернуть под строкой поиск в прайсе, подстановку SKU/названия из результатов и подтверждение пары."
-                );
-                bf.setAttribute("aria-label", bf.getAttribute("data-dg-tooltip"));
+          ["dg-manual-queue-tbody", "dg-manual-markets-tbody"].forEach(function (tbId) {
+            var tb = document.getElementById(tbId);
+            if (!tb) return;
+            var det = tb.querySelector("tr.dg-manual-queue-inline-detail");
+            if (!det) return;
+            var pid = String(det.getAttribute("data-parent-exclusion-id") || "").trim();
+            det.remove();
+            if (pid) {
+              var main = tb.querySelector('tr[data-dg-manual-inline-open="' + pid + '"]');
+              if (main) {
+                main.removeAttribute("data-dg-manual-inline-open");
+                var bf = main.querySelector("[data-dg-manual-find-toggle]");
+                if (bf) {
+                  bf.textContent = "Найти по конкуренту";
+                  bf.setAttribute("aria-expanded", "false");
+                  bf.setAttribute(
+                    "data-dg-tooltip",
+                    "Развернуть под строкой поиск в прайсе, подстановку SKU/названия из результатов и подтверждение пары."
+                  );
+                  bf.setAttribute("aria-label", bf.getAttribute("data-dg-tooltip"));
+                }
               }
             }
-          }
+          });
         }
 
         function removeManualQueueInlineLogPanel() {
@@ -4483,14 +4488,14 @@
           runManualPricesSearchFetch(cid, q, resEl, pickTarget);
         }
 
-        function openManualQueueInlinePanel(trMain, row, toggleBtn) {
+        function openManualQueueInlinePanel(trMain, row, toggleBtn, opts) {
           removeManualQueueAllInlinePanels();
 
           var trDetail = document.createElement("tr");
           trDetail.className = "dg-manual-queue-inline-detail";
           trDetail.setAttribute("data-parent-exclusion-id", String(row.id));
           var td = document.createElement("td");
-          td.colSpan = 6;
+          td.colSpan = (opts && opts.colSpan) || 6;
           td.className = "p-0 bg-light";
 
           var root = document.createElement("div");
@@ -4822,7 +4827,7 @@
           var r = String(reason || "").toLowerCase();
           if (r === "rejected") {
             var tipR =
-              "В «Совпадениях» вы нажали «Отклонить». Авто эту пару больше не предлагает. «Вернуть в авто» снимает запрет. «В архив» убирает товар из проверок совсем.";
+              "В «Совпадениях» вы нажали «Отклонить». Авто эту пару больше не предлагает. «Вернуть в авто» снимает запрет. «В архив для менеджеров» убирает товар из проверок совсем.";
             return (
               '<span class="badge bg-warning text-dark text-wrap text-start" style="cursor:help" title="' +
               reasonBadgeEscAttr(tipR) +
@@ -4831,7 +4836,7 @@
           }
           if (r === "no_match") {
             var tipN =
-              "Прогон не нашёл пару. Следующий запуск проверит товар снова и перенесёт строку в «Совпадения», если пара появится. «Найти по конкуренту» — привязать вручную. «В архив» — больше не проверять.";
+              "Прогон не нашёл пару. Следующий запуск проверит товар снова и перенесёт строку в «Совпадения», если пара появится. «Найти по конкуренту» — привязать вручную. «В архив для менеджеров» — больше не проверять.";
             return (
               '<span class="badge bg-secondary text-wrap text-start" style="cursor:help" title="' +
               reasonBadgeEscAttr(tipN) +
@@ -5063,8 +5068,9 @@
                   })
                   .then(function (x) {
                     if (!x.r.ok || !x.j.success) throw new Error(x.j.error || "Ошибка");
-                    loadManualQueue();
-                    loadManualArchive();
+                  loadManualQueue();
+                  loadManualArchive();
+                  loadManualMarkets();
                     if (window.DatagonNotify && window.DatagonNotify.toast) {
                       window.DatagonNotify.toast({
                         type: "success",
@@ -5089,14 +5095,14 @@
             var bArch = document.createElement("button");
             bArch.type = "button";
             bArch.className = "btn btn-sm btn-outline-dark text-nowrap";
-            bArch.textContent = "В архив";
+            bArch.textContent = "В архив для менеджеров";
             bArch.setAttribute(
               "data-dg-notify-start",
-              "Переносим в архив…"
+              "Переносим в архив для менеджеров…"
             );
             bArch.setAttribute(
               "data-dg-tooltip",
-              "Отказ от ручной привязки: запись уходит в архив (шаг 4) с типом «Архив». Позже можно удалить из архива и вернуть товар в авто-сопоставление."
+              "Отказ от ручной привязки: запись уходит в архив для менеджеров (шаг 4) с типом «Архив». Дальше можно взять в catalog-review; из архива можно удалить и вернуть товар в авто-сопоставление."
             );
             bArch.setAttribute("aria-label", bArch.getAttribute("data-dg-tooltip"));
             bArch.addEventListener("click", function () {
@@ -5389,6 +5395,7 @@
                   if (!x.r.ok || !x.j.success) throw new Error(x.j.error || "Ошибка");
                   loadManualArchiveCategories();
                   loadManualArchive();
+                  loadManualMarkets();
                 })
                 .catch(function (e) {
                   alert(e.message || "Ошибка");
@@ -5946,8 +5953,8 @@
               if (noteEl) noteEl.value = "";
               var overlay = document.getElementById("dg-manual-queue-archive-all-overlay");
               var okBtn = document.getElementById("dg-manual-queue-archive-all-ok");
-              document.getElementById("dg-manual-queue-archive-all-title").textContent = markets ? "Товар для маркетов — все?" : "В архив все?";
-              if (okBtn) okBtn.textContent = markets ? "Товар для маркетов — все" : "В архив все";
+              document.getElementById("dg-manual-queue-archive-all-title").textContent = markets ? "Товар для маркетов — все?" : "В архив для менеджеров — все?";
+              if (okBtn) okBtn.textContent = markets ? "Товар для маркетов — все" : "В архив для менеджеров — все";
               if (!overlay) {
                 resolve(false);
                 return;
@@ -5983,7 +5990,7 @@
             if (!scope || !scope.my_site_id) return;
             markets = markets === true;
             var kind = markets ? "markets" : "archive";
-            var label = markets ? "Товар для маркетов — все" : "В архив все";
+            var label = markets ? "Товар для маркетов — все" : "В архив для менеджеров — все";
             var filterBits = ["мой сайт #" + scope.my_site_id,
               scope.competitor_site_id ? "конкурент #" + scope.competitor_site_id : "все конкуренты",
               "причина: " + reasonLabelForUi(scope.exclusion_reason),
@@ -6044,8 +6051,9 @@
                 queueBulkLog(result.failed ? "warning" : "success", prefix + preflight + summary);
                 window.DatagonNotify.toast({ type: result.failed ? "warning" : "success", message: label + ": перенесено " + window.DatagonFmt.formatInteger(result.archived || 0) });
                 state.manualQueuePage = 1;
-                loadManualQueue();
-                loadManualArchive();
+                  loadManualQueue();
+                  loadManualArchive();
+                  loadManualMarkets();
               };
               if (window.DatagonNotify && window.DatagonNotify.busyRun && btn) await window.DatagonNotify.busyRun(btn, run);
               else await run();
@@ -6054,8 +6062,9 @@
               var error = e && e.name === "TimeoutError" ? "Сервер не ответил за 120 с. Часть строк могла уже перейти в архив; обновите очередь перед повтором." : e.message || "Ошибка";
               queueBulkLog("danger", prefix + preflight + "\nОшибка: " + error + "\nПрошло " + window.DatagonFmt.formatNumber((Date.now() - started) / 1000) + " с.");
               window.DatagonNotify.toast({ type: "danger", message: error });
-              loadManualQueue();
-              loadManualArchive();
+                  loadManualQueue();
+                  loadManualArchive();
+                  loadManualMarkets();
             } finally {
               clearInterval(timer);
               queueBulkArchiveBusy = false;
@@ -6247,8 +6256,408 @@
             loadManualQueue();
             loadManualArchiveCategories();
             loadManualArchive();
+            loadManualMarketsCategories();
+            loadManualMarkets();
           };
         }
+
+        var marketsState = {
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+          categoryIds: [],
+          appliedSearch: ""
+        };
+        function syncMarketsCategoryLabel() {
+          var label = document.getElementById("dg-manual-markets-category-label");
+          var list = document.getElementById("dg-manual-markets-category-list");
+          if (!label) return;
+          var ids = marketsState.categoryIds || [];
+          if (!ids.length) {
+            label.textContent = "Все";
+            return;
+          }
+          if (ids.length === 1 && list) {
+            var cb = list.querySelector('input[type="checkbox"][value="' + String(ids[0]) + '"]');
+            if (cb && cb.getAttribute("data-cat-name")) {
+              label.textContent = cb.getAttribute("data-cat-name");
+              return;
+            }
+          }
+          label.textContent = "Выбрано: " + ids.length;
+        }
+        function loadManualMarketsCategories() {
+          var list = document.getElementById("dg-manual-markets-category-list");
+          if (!list) return;
+          var ms = listSiteId();
+          if (!ms) {
+            list.innerHTML = '<div class="text-muted small px-1">Выберите «Мой сайт (список)».</div>';
+            syncMarketsCategoryLabel();
+            return;
+          }
+          var params = new URLSearchParams();
+          params.set("my_site_id", ms);
+          var lc = listCompetitorId();
+          if (lc) params.set("competitor_site_id", lc);
+          fetch("/api/matches/manual-archive-categories?" + params.toString(), { credentials: "same-origin" })
+            .then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); })
+            .then(function (x) {
+              var cats = (x.r.ok && x.j && Array.isArray(x.j.data)) ? x.j.data : [];
+              list.replaceChildren();
+              if (!cats.length) {
+                list.innerHTML = '<div class="text-muted small px-1">Категории не найдены.</div>';
+                syncMarketsCategoryLabel();
+                return;
+              }
+              cats.forEach(function (c) {
+                var rowEl = document.createElement("label");
+                rowEl.className = "dropdown-item d-flex align-items-center gap-2 small py-1 px-2 mb-0";
+                rowEl.setAttribute("data-cat-search", String(c.name || "").toLowerCase());
+                var cb = document.createElement("input");
+                cb.type = "checkbox";
+                cb.className = "form-check-input m-0";
+                cb.value = String(c.id);
+                cb.setAttribute("data-cat-name", String(c.name || ""));
+                cb.checked = marketsState.categoryIds.indexOf(String(c.id)) >= 0;
+                cb.addEventListener("change", function () {
+                  var val = String(c.id);
+                  var idx = marketsState.categoryIds.indexOf(val);
+                  if (cb.checked && idx < 0) marketsState.categoryIds.push(val);
+                  else if (!cb.checked && idx >= 0) marketsState.categoryIds.splice(idx, 1);
+                  syncMarketsCategoryLabel();
+                });
+                var sp = document.createElement("span");
+                sp.className = "text-truncate";
+                sp.textContent = String(c.name || "—") + (c.count != null ? " (" + c.count + ")" : "");
+                rowEl.appendChild(cb);
+                rowEl.appendChild(sp);
+                list.appendChild(rowEl);
+              });
+              syncMarketsCategoryLabel();
+            })
+            .catch(function () {});
+        }
+        function updateManualMarketsPaginationUi() {
+          var hint = document.getElementById("dg-manual-markets-page-hint");
+          var prev = document.getElementById("dg-manual-markets-prev");
+          var next = document.getElementById("dg-manual-markets-next");
+          var p = Math.max(1, Number(marketsState.page || 1));
+          var tp = Math.max(1, Number(marketsState.totalPages || 1));
+          if (hint) hint.textContent = "Страница " + p + "/" + tp;
+          if (prev) prev.disabled = p <= 1;
+          if (next) next.disabled = p >= tp;
+        }
+        function renderManualMarkets(rows, meta) {
+          var tb = document.getElementById("dg-manual-markets-tbody");
+          if (!tb) return;
+          var shown = rows && rows.length ? rows.length : 0;
+          var total = meta && meta.total != null ? Number(meta.total) : shown;
+          var cntEl = document.getElementById("dg-manual-markets-count");
+          if (cntEl) {
+            cntEl.textContent =
+              "Найдено: " +
+              (window.DatagonFmt ? window.DatagonFmt.formatInteger(total) : String(total)) +
+              "; страница " +
+              marketsState.page +
+              "/" +
+              marketsState.totalPages +
+              "; показано: " +
+              shown;
+          }
+          updateManualMarketsPaginationUi();
+          tb.replaceChildren();
+          if (!listSiteId()) {
+            var tr0 = document.createElement("tr");
+            var td0 = document.createElement("td");
+            td0.colSpan = 7;
+            td0.className = "text-muted small";
+            td0.textContent = "Выберите «Мой сайт (список)».";
+            tr0.appendChild(td0);
+            tb.appendChild(tr0);
+            return;
+          }
+          if (!rows || !rows.length) {
+            var tr1 = document.createElement("tr");
+            var td1 = document.createElement("td");
+            td1.colSpan = 7;
+            td1.className = "text-muted small";
+            td1.textContent = marketsState.appliedSearch
+              ? "По поиску ничего не найдено. Очистите поле и нажмите «Применить»."
+              : "Товаров для маркетов пока нет.";
+            tr1.appendChild(td1);
+            tb.appendChild(tr1);
+            return;
+          }
+          rows.forEach(function (row) {
+            var tr = document.createElement("tr");
+            var tdC = document.createElement("td");
+            tdC.className = "small";
+            tdC.textContent =
+              (row.comp_project_name || row.comp_domain || "—") + " (#" + String(row.competitor_site_id || "") + ")";
+            tr.appendChild(tdC);
+            var tdM = document.createElement("td");
+            tdM.className = "small";
+            tdM.innerHTML =
+              "<div><strong>" +
+              (row.mp_sku || "—") +
+              "</strong></div><div>" +
+              (row.mp_name || "—") +
+              "</div>" +
+              mySiteProductCodeHtml(row) +
+              formatMsStockMetaHtml(row);
+            appendProductOpenLinks(tdM, buildManualQueueMyProductUrl(row), "", { myLabel: "Мой товар" });
+            var editUrl = buildWebasystEditUrl(
+              row.my_site_domain || "",
+              mySiteProductCode(row),
+              row.my_site_cms_type || ""
+            );
+            if (editUrl) {
+              var edA = document.createElement("a");
+              edA.href = editUrl;
+              edA.target = "_blank";
+              edA.rel = "noopener noreferrer";
+              edA.className = "btn btn-sm btn-link p-0";
+              edA.innerHTML = '<i class="pe-7s-pen me-1"></i>Редактировать';
+              var linkHost = tdM.querySelector(".dg-matches-product-links");
+              if (linkHost) linkHost.appendChild(edA);
+              else tdM.appendChild(edA);
+            }
+            tr.appendChild(tdM);
+            var tdCat = document.createElement("td");
+            tdCat.className = "small";
+            var catLabel = String(row.parent_category_name || "").trim();
+            if (!catLabel && row.parent_category_names && row.parent_category_names.length) {
+              catLabel = row.parent_category_names.join(", ");
+            }
+            tdCat.textContent = catLabel || "—";
+            if (catLabel) tdCat.title = catLabel;
+            tr.appendChild(tdCat);
+            var tdCn = document.createElement("td");
+            tdCn.className = "small";
+            tdCn.textContent = (row.competitor_sku || "—") + " / " + (row.competitor_name || "—");
+            tr.appendChild(tdCn);
+            var tdN = document.createElement("td");
+            tdN.className = "small text-muted";
+            tdN.textContent = row.note || "—";
+            tr.appendChild(tdN);
+            var tdBy = document.createElement("td");
+            tdBy.className = "small";
+            var who = String(row.archived_by || "").trim() || "—";
+            var byHtml = "<div class=\"text-body\">" + escapeHtmlMatches(who) + "</div>";
+            if (row.created_at) {
+              byHtml += "<div class=\"text-muted small\">" + escapeHtmlMatches(formatDateTime(row.created_at)) + "</div>";
+            }
+            tdBy.innerHTML = byHtml;
+            tr.appendChild(tdBy);
+
+            var tdAct = document.createElement("td");
+            tdAct.className = "small";
+            var wrap = document.createElement("div");
+            wrap.className = "d-flex flex-wrap gap-1";
+
+            var bFill = document.createElement("button");
+            bFill.type = "button";
+            bFill.className = "btn btn-sm btn-outline-primary text-nowrap";
+            bFill.textContent = "Найти по конкуренту";
+            bFill.setAttribute("data-dg-manual-find-toggle", "1");
+            bFill.setAttribute("aria-expanded", "false");
+            bFill.setAttribute(
+              "data-dg-tooltip",
+              "Развернуть под строкой поиск в прайсе конкурента, подстановку из результатов и кнопку «Подтвердить вручную»."
+            );
+            bFill.addEventListener("click", function () {
+              if (String(tr.getAttribute("data-dg-manual-inline-open") || "") === String(row.id)) {
+                removeManualQueueInlineFindPanel();
+                return;
+              }
+              openManualQueueInlinePanel(tr, row, bFill, { colSpan: 7 });
+            });
+
+            var bRet = document.createElement("button");
+            bRet.type = "button";
+            bRet.className = "btn btn-sm btn-outline-danger text-nowrap";
+            bRet.textContent = "Вернуть в авто";
+            bRet.setAttribute("data-dg-notify-start", "Возвращаем в авто…");
+            bRet.setAttribute(
+              "data-dg-tooltip",
+              "Удалить из «Товары для маркетов»: товар снова будет участвовать в авто-сопоставлении."
+            );
+            bRet.addEventListener("click", function () {
+              fetch("/api/matches/manual-archive/" + encodeURIComponent(String(row.id)), {
+                method: "DELETE",
+                credentials: "same-origin"
+              })
+                .then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); })
+                .then(function (x) {
+                  if (!x.r.ok || !x.j.success) throw new Error(x.j.error || "Ошибка");
+                  loadManualMarkets();
+                  loadManualArchive();
+                })
+                .catch(function (e) {
+                  alert(e.message || "Ошибка");
+                });
+            });
+
+            var bToMgr = document.createElement("button");
+            bToMgr.type = "button";
+            bToMgr.className = "btn btn-sm btn-outline-dark text-nowrap";
+            bToMgr.textContent = "В архив для менеджеров";
+            bToMgr.setAttribute("data-dg-notify-start", "Переносим в архив для менеджеров…");
+            bToMgr.setAttribute(
+              "data-dg-tooltip",
+              "Перевести товар из «Товары для маркетов» в «Архив для менеджеров» (тип «Архив»)."
+            );
+            bToMgr.addEventListener("click", function () {
+              fetch("/api/matches/manual-archive/" + encodeURIComponent(String(row.id)), {
+                method: "PATCH",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ archive_kind: "archive" })
+              })
+                .then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); })
+                .then(function (x) {
+                  if (!x.r.ok || !x.j.success) throw new Error(x.j.error || "Ошибка");
+                  loadManualMarkets();
+                  loadManualArchive();
+                })
+                .catch(function (e) {
+                  alert(e.message || "Ошибка");
+                });
+            });
+
+            wrap.appendChild(bFill);
+            wrap.appendChild(bRet);
+            wrap.appendChild(bToMgr);
+            tdAct.appendChild(wrap);
+            tr.appendChild(tdAct);
+            tb.appendChild(tr);
+          });
+        }
+        function loadManualMarkets() {
+          var ms = listSiteId();
+          if (!ms) {
+            marketsState.totalPages = 1;
+            renderManualMarkets([], { total: 0 });
+            return;
+          }
+          var params = new URLSearchParams();
+          params.set("my_site_id", ms);
+          params.set("archive_kind", "markets");
+          var lc = listCompetitorId();
+          if (lc) params.set("competitor_site_id", lc);
+          if (marketsState.appliedSearch) params.set("search", marketsState.appliedSearch);
+          if (marketsState.categoryIds && marketsState.categoryIds.length) {
+            params.set("parent_category_id", marketsState.categoryIds.join(","));
+          }
+          params.set("limit", String(marketsState.limit || 100));
+          params.set("offset", String((Math.max(1, marketsState.page) - 1) * (marketsState.limit || 100)));
+          fetch("/api/matches/manual-archive?" + params.toString(), { credentials: "same-origin" })
+            .then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); })
+            .then(function (x) {
+              if (!x.r.ok) throw new Error((x.j && x.j.error) || "Ошибка загрузки");
+              var total = Number((x.j && x.j.total) || 0);
+              var lim = marketsState.limit || 100;
+              marketsState.totalPages = Math.max(1, Math.ceil(total / lim) || 1);
+              if (total === 0) marketsState.page = 1;
+              else if (marketsState.page > marketsState.totalPages) {
+                marketsState.page = marketsState.totalPages;
+                loadManualMarkets();
+                return;
+              }
+              renderManualMarkets((x.j && x.j.data) || [], { total: total });
+            })
+            .catch(function (e) {
+              renderManualMarkets([], { total: 0 });
+              if (window.DatagonNotify && window.DatagonNotify.toast) {
+                window.DatagonNotify.toast({
+                  type: "danger",
+                  message: (e && e.message) || "Не удалось загрузить товары для маркетов"
+                });
+              }
+            });
+        }
+        (function bindManualMarkets() {
+          var bApply = document.getElementById("dg-manual-markets-refresh");
+          var sq = document.getElementById("dg-manual-markets-search");
+          var limEl = document.getElementById("dg-manual-markets-limit");
+          var prev = document.getElementById("dg-manual-markets-prev");
+          var next = document.getElementById("dg-manual-markets-next");
+          var catQ = document.getElementById("dg-manual-markets-category-q");
+          if (bApply) {
+            bApply.addEventListener("click", function () {
+              marketsState.appliedSearch = sq ? String(sq.value || "").trim() : "";
+              marketsState.page = 1;
+              loadManualMarkets();
+            });
+          }
+          if (sq) {
+            sq.addEventListener("keydown", function (ev) {
+              if (ev.key === "Enter") {
+                ev.preventDefault();
+                if (bApply) bApply.click();
+                else {
+                  marketsState.appliedSearch = String(sq.value || "").trim();
+                  marketsState.page = 1;
+                  loadManualMarkets();
+                }
+              }
+            });
+          }
+          if (limEl) {
+            limEl.addEventListener("change", function () {
+              marketsState.limit = parseInt(String(limEl.value || "100"), 10) || 100;
+              marketsState.page = 1;
+              loadManualMarkets();
+            });
+          }
+          if (prev) {
+            prev.addEventListener("click", function () {
+              if (marketsState.page > 1) {
+                marketsState.page -= 1;
+                loadManualMarkets();
+              }
+            });
+          }
+          if (next) {
+            next.addEventListener("click", function () {
+              if (marketsState.page < marketsState.totalPages) {
+                marketsState.page += 1;
+                loadManualMarkets();
+              }
+            });
+          }
+          if (catQ) {
+            catQ.addEventListener("input", function () {
+              var qv = String(catQ.value || "").trim().toLowerCase();
+              var list = document.getElementById("dg-manual-markets-category-list");
+              if (!list) return;
+              list.querySelectorAll("[data-cat-search]").forEach(function (el) {
+                var hay = String(el.getAttribute("data-cat-search") || "");
+                el.style.display = !qv || hay.indexOf(qv) >= 0 ? "" : "none";
+              });
+            });
+          }
+          var ls = document.getElementById("dg-matches-list-my-site");
+          var lc = document.getElementById("dg-matches-list-competitor");
+          if (ls) {
+            ls.addEventListener("change", function () {
+              marketsState.page = 1;
+              marketsState.categoryIds = [];
+              syncMarketsCategoryLabel();
+              loadManualMarketsCategories();
+              loadManualMarkets();
+            });
+          }
+          if (lc) {
+            lc.addEventListener("change", function () {
+              marketsState.page = 1;
+              loadManualMarketsCategories();
+              loadManualMarkets();
+            });
+          }
+          loadManualMarketsCategories();
+          loadManualMarkets();
+        })();
         bindManual();
       })();
 

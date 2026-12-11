@@ -4562,22 +4562,87 @@ module.exports = (db, settings) => {
                  ${fromSql} ${whereSql} ORDER BY e.id ASC`, MANUAL_QUEUE_MAX_EXEC_MS), params);
             report.total = rows.length;
             report.to_update = rows.length;
-            // Use the exact same locked tuple mutation as the row action. Each row
-            // commits archive + queue removal together; retries preserve archive metadata.
-            for (const row of rows) {
+            const CHUNK = 500;
+            for (let i = 0; i < rows.length; i += CHUNK) {
+                const chunk = rows.slice(i, i + CHUNK);
+                const conn = await db.getConnection();
                 try {
-                    const identity = parseManualQueueRowIdentity({ exclusion_id: row.id,
-                        my_site_id: row.my_site_id, competitor_site_id: row.competitor_site_id, my_product_id: row.my_product_id });
-                    const outcome = await mutateManualQueueRow(identity, { action: 'archive', note, archiveKind, actor });
-                    if (outcome.already_applied) report.skipped++;
-                    else report.archived++;
+                    await conn.beginTransaction();
+                    const insertValues = chunk.map(row => [
+                        row.my_site_id,
+                        row.competitor_site_id,
+                        row.my_product_id,
+                        null,
+                        null,
+                        note || null,
+                        actor || null,
+                        archiveKind
+                    ]);
+                    const [insRes] = await conn.query(
+                        `INSERT IGNORE INTO match_manual_archive
+                         (my_site_id, competitor_site_id, my_product_id, competitor_sku, competitor_name, note, archived_by, archive_kind)
+                         VALUES ?`,
+                        [insertValues]
+                    );
+                    const chunkIds = chunk.map(r => r.id);
+                    await conn.query('DELETE FROM match_exclusion WHERE id IN (?)', [chunkIds]);
+                    await conn.commit();
+                    const inserted = Number(insRes?.affectedRows || 0);
+                    report.archived += inserted;
+                    report.skipped += Math.max(0, chunk.length - inserted);
                 } catch (e) {
-                    if (e.status === 404 || e.status === 409) report.skipped++;
-                    else {
-                        report.failed++;
-                        if (report.errors.length < 20) report.errors.push({ code: row.mp_sku || String(row.my_product_id), error: e.message });
+                    try { await conn.rollback(); } catch (_) {}
+                    report.failed += chunk.length;
+                    if (report.errors.length < 20) {
+                        report.errors.push({ code: `chunk_${i + 1}_${i + chunk.length}`, error: e.message });
                     }
+                } finally {
+                    conn.release();
                 }
+            }
+            const sample = rows.slice(0, 50);
+            const logMsg = archiveKind === 'markets'
+                ? 'Массово в архив как товар для маркетов'
+                : 'Массово в архив для менеджеров';
+            if (sample.length) {
+                const logValues = sample.map(row => [
+                    row.my_site_id,
+                    row.my_product_id,
+                    row.competitor_site_id,
+                    'manual_archived',
+                    logMsg,
+                    JSON.stringify({
+                        bulk: true,
+                        exclusion_id: row.id,
+                        note: note || null,
+                        archived_by: actor,
+                        archive_kind: archiveKind,
+                        bulk_total: rows.length
+                    }).slice(0, 60000)
+                ]);
+                await db.query(
+                    `INSERT INTO match_product_log (my_site_id, my_product_id, competitor_site_id, event, message, detail_json)
+                     VALUES ?`,
+                    [logValues]
+                );
+            }
+            if (rows.length > sample.length) {
+                await appendMatchProductLog(db, {
+                    my_site_id: filters.mySiteId,
+                    my_product_id: sample[0] ? sample[0].my_product_id : null,
+                    competitor_site_id: filters.compId,
+                    event: 'manual_archived_bulk',
+                    message: `${logMsg}: перенесено ${report.archived}, пропущено ${report.skipped} из ${rows.length} (в лог товаров — первые ${sample.length})`,
+                    detail: {
+                        bulk: true,
+                        archived: report.archived,
+                        skipped: report.skipped,
+                        failed: report.failed,
+                        logged_samples: sample.length,
+                        archive_kind: archiveKind,
+                        filters: filterMeta
+                    }
+                });
             }
             manualQueueCountCache.clear();
             return res.json(result());
@@ -4872,7 +4937,38 @@ module.exports = (db, settings) => {
         }
     });
 
-    /** Сколько проектов (прайсов) содержат строку с точным совпадением SKU (trim, без учёта регистра). Для шага 3: при «Все конкуренты» выбрать единственный прайс автоматически. */
+    router.patch('/manual-archive/:id', async (req, res) => {
+        const id = parseInt(String(req.params.id || '').trim(), 10);
+        if (!Number.isFinite(id) || id < 1) return res.status(400).json({ error: 'bad id' });
+        const rawKind = String((req.body && (req.body.archive_kind || req.body.kind)) || '').trim().toLowerCase();
+        if (rawKind !== 'archive' && rawKind !== 'markets') {
+            return res.status(400).json({ error: 'archive_kind must be archive or markets' });
+        }
+        try {
+            await ensureMatchLaneTables();
+            const [r] = await db.query(
+                'SELECT id, my_site_id, my_product_id, competitor_site_id, archive_kind FROM match_manual_archive WHERE id = ? LIMIT 1',
+                [id]
+            );
+            if (!r.length) return res.status(404).json({ error: 'Не найдено' });
+            const actor = await resolveActorDisplayName(req);
+            await db.query(
+                'UPDATE match_manual_archive SET archive_kind = ?, archived_by = ? WHERE id = ?',
+                [rawKind, actor, id]
+            );
+            await appendMatchProductLog(db, {
+                my_site_id: r[0].my_site_id,
+                my_product_id: r[0].my_product_id,
+                competitor_site_id: r[0].competitor_site_id,
+                event: 'archive_kind_changed',
+                message: rawKind === 'archive' ? 'Перенесено из маркетов в архив для менеджеров' : 'Перенесено в товары для маркетов',
+                detail: { archive_id: id, from_kind: r[0].archive_kind || 'archive', to_kind: rawKind, actor }
+            });
+            return res.json({ success: true, id, archive_kind: rawKind });
+        } catch (e) {
+            return res.status(500).json({ error: e.message });
+        }
+    });
     router.get('/prices-resolve-sku', async (req, res) => {
         const needle = String(req.query.sku || '').trim().slice(0, 120);
         if (!needle) return res.status(400).json({ error: 'sku required' });
@@ -5096,6 +5192,10 @@ module.exports = (db, settings) => {
                 competitorSiteId,
                 myProductId,
                 mp.name
+            );
+            await db.query(
+                'DELETE FROM match_manual_archive WHERE my_site_id = ? AND competitor_site_id = ? AND my_product_id = ?',
+                [mySiteId, competitorSiteId, myProductId]
             );
             await appendMatchProductLog(db, {
                 my_site_id: mySiteId,
