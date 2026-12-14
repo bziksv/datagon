@@ -1278,7 +1278,14 @@
       .replace(/ё/g, "е")
       .replace(/\s+/g, " ");
     if (!s) return true;
-    var hay = [e.full_name, e.department_name, e.salary, e.salary_accrued, e.premium_accrued]
+    var hay = [
+      e.full_name,
+      e.department_name,
+      e.salary,
+      e.salary_accrued,
+      e.premium_accrued,
+      e.leave_sum,
+    ]
       .map(function (x) {
         return x == null ? "" : String(x);
       })
@@ -1304,12 +1311,14 @@
   }
 
   function payCashLines(emp, kind) {
-    var list = kind === "remainder" ? emp.remainders : emp.advances;
+    var list =
+      kind === "remainder" ? emp.remainders : kind === "leave" ? emp.leaves : emp.advances;
     return Array.isArray(list) ? list : [];
   }
 
   function payCashSum(emp, kind) {
     if (kind === "remainder") return Number(emp.remainder_sum) || 0;
+    if (kind === "leave") return Number(emp.leave_sum) || 0;
     return Number(emp.advance_sum) || 0;
   }
 
@@ -1321,6 +1330,10 @@
       return line.carry;
     });
     var hl = Number(emp.sheet_row_highlight) === 1 ? " dg-ws-hl" : "";
+    var title =
+      kind === "leave"
+        ? "Отпуск и больничные: несколько сумм с пояснением, входят в Итого"
+        : "Несколько сумм, у каждой свой комментарий";
     return (
       '<td class="dg-ws-pay cell-click dg-ws-pay-cash' +
       hl +
@@ -1328,7 +1341,9 @@
       kind +
       '" data-emp-id="' +
       emp.id +
-      '" title="Несколько сумм, у каждой свой комментарий">' +
+      '" title="' +
+      title +
+      '">' +
       '<span class="dg-ws-pay-main">' +
       money(sum) +
       '</span><span class="dg-ws-pay-sub">' +
@@ -1391,7 +1406,7 @@
         "</div>";
       return;
     }
-    var colCount = 9 + dim; /* сотрудник + 7 pay + дни + Σ */
+    var colCount = 10 + dim; /* сотрудник + 8 pay + дни + Σ */
     var groups = [];
     var groupMap = {};
     filtered.forEach(function (e) {
@@ -1413,7 +1428,8 @@
       '<th class="dg-ws-pay-h" title="Накапало / оклад или ₽·ч">Оклад</th>' +
       '<th class="dg-ws-pay-h" title="Из продаж: к выплате только отгруженные; клик — правка">Премия</th>' +
       '<th class="dg-ws-pay-h" title="Накапало / полная за месяц">За стаж</th>' +
-      '<th class="dg-ws-pay-h dg-ws-pay-total-h" title="Накапало по графику / плановый итог за полный месяц">Итого</th>' +
+      '<th class="dg-ws-pay-h" title="Отпуск и больничные: несколько сумм с пояснением, входят в Итого">Отпуск / б/л</th>' +
+      '<th class="dg-ws-pay-h dg-ws-pay-total-h" title="Оклад + премия + стаж + отпуск/б/л (накапало) / плановый итог">Итого</th>' +
       '<th class="dg-ws-pay-h" title="Несколько выплат аванса с комментарием">Аванс</th>' +
       '<th class="dg-ws-pay-h" title="Несколько выплат остатка с комментарием">Остаток</th>' +
       '<th class="dg-ws-pay-h" title="Итого (накапало) − аванс − остаток">Долг</th>';
@@ -1439,8 +1455,11 @@
         var premSrc = e.premium_source || "";
         var senAcc = e.seniority_accrued != null ? e.seniority_accrued : 0;
         var senFull = e.seniority_full != null ? e.seniority_full : 0;
+        var leaveSum = Number(e.leave_sum) || 0;
         var totAcc =
-          e.total_accrued != null ? e.total_accrued : Number(salAcc) + Number(premAcc) + Number(senAcc);
+          e.total_accrued != null
+            ? e.total_accrued
+            : Number(salAcc) + Number(premAcc) + Number(senAcc) + leaveSum;
         var totPlan =
           e.total_planned != null
             ? e.total_planned
@@ -1452,7 +1471,8 @@
                   : premManual
                     ? Number(e.premium_manual) || 0
                     : Number(premFull) || 0) +
-                Number(senFull);
+                Number(senFull) +
+                leaveSum;
         var salesWait = Number(e.sales_bonus_unshipped) || 0;
         var salesAcc = Number(e.sales_bonus_accrued) || 0;
         var salesPay = Number(e.sales_bonus_payable) || 0;
@@ -1520,9 +1540,10 @@
               ? "полная " + money(senFull)
               : "нет стажа") +
           "</span></td>" +
+          payCashCellHtml(e, "leave") +
           '<td class="dg-ws-pay dg-ws-pay-total' +
           hl +
-          '" title="Накапало / плановый итог">' +
+          '" title="Оклад + премия + стаж + отпуск/б/л">' +
           '<span class="dg-ws-pay-main">' +
           money(totAcc) +
           '</span><span class="dg-ws-pay-sub">' +
@@ -2050,7 +2071,15 @@
   }
 
   function payCashKindTitle(kind) {
-    return kind === "remainder" ? "Остаток" : "Аванс";
+    if (kind === "remainder") return "Остаток";
+    if (kind === "leave") return "Отпуск / б/л";
+    return "Аванс";
+  }
+
+  function normalizePayCashKind(kind) {
+    if (kind === "remainder") return "remainder";
+    if (kind === "leave") return "leave";
+    return "advance";
   }
 
   function payCashWhen(v) {
@@ -2135,20 +2164,34 @@
     var sumEl = document.getElementById("dg-ws-paycash-sum");
     if (sumEl) {
       var debt = emp.debt != null ? Number(emp.debt) : 0;
-      var kindGen = ctx.kind === "remainder" ? "остатка" : "аванса";
-      sumEl.innerHTML =
-        "Сумма " +
-        kindGen +
-        ": <strong>" +
-        escapeHtml(money(sum)) +
-        "</strong> · долг <strong>" +
-        escapeHtml(money(debt)) +
-        "</strong> = итог " +
-        escapeHtml(money(emp.total_accrued)) +
-        " − аванс " +
-        escapeHtml(money(emp.advance_sum || 0)) +
-        " − остаток " +
-        escapeHtml(money(emp.remainder_sum || 0));
+      if (ctx.kind === "leave") {
+        sumEl.innerHTML =
+          "Сумма отпуска / б/л: <strong>" +
+          escapeHtml(money(sum)) +
+          "</strong> · входит в Итого <strong>" +
+          escapeHtml(money(emp.total_accrued)) +
+          "</strong> = оклад + премия + стаж + отпуск/б/л";
+      } else {
+        var kindGen = ctx.kind === "remainder" ? "остатка" : "аванса";
+        sumEl.innerHTML =
+          "Сумма " +
+          kindGen +
+          ": <strong>" +
+          escapeHtml(money(sum)) +
+          "</strong> · долг <strong>" +
+          escapeHtml(money(debt)) +
+          "</strong> = итог " +
+          escapeHtml(money(emp.total_accrued)) +
+          " − аванс " +
+          escapeHtml(money(emp.advance_sum || 0)) +
+          " − остаток " +
+          escapeHtml(money(emp.remainder_sum || 0));
+      }
+    }
+    var noteEl = document.getElementById("dg-ws-paycash-note");
+    if (noteEl && !ctx.editId) {
+      noteEl.placeholder =
+        ctx.kind === "leave" ? "например отпуск, больничный с … по …" : "за что эта сумма";
     }
   }
 
@@ -2159,7 +2202,7 @@
     if (!emp) return;
     state.payCash = {
       empId: empId,
-      kind: kind === "remainder" ? "remainder" : "advance",
+      kind: normalizePayCashKind(kind),
       month: state.filters.month || defaultMonthStr(),
       editId: null,
     };
@@ -2264,7 +2307,8 @@
         (line.note ? " («" + line.note + "»)" : "") +
         "? Сумма уйдёт из «" +
         payCashKindTitle(ctx.kind) +
-        "», долг пересчитается.";
+        "», " +
+        (ctx.kind === "leave" ? "Итого пересчитается." : "долг пересчитается.");
     }
     showPayCashDelete(true);
   }

@@ -148,7 +148,8 @@ function mapVacationRow(row) {
     };
 }
 
-const PAYROLL_CASH_KINDS = new Set(['advance', 'remainder']);
+/** advance/remainder — выплаты; leave — отпуск/больничный (входит в ИТОГО). */
+const PAYROLL_CASH_KINDS = new Set(['advance', 'remainder', 'leave']);
 
 function parsePayrollCashAmount(raw) {
     const n = Number(String(raw == null ? '' : raw).replace(/\s/g, '').replace(',', '.'));
@@ -157,7 +158,20 @@ function parsePayrollCashAmount(raw) {
 }
 
 function emptyPayrollCashPack() {
-    return { advances: [], remainders: [], advance_sum: 0, remainder_sum: 0 };
+    return {
+        advances: [],
+        remainders: [],
+        leaves: [],
+        advance_sum: 0,
+        remainder_sum: 0,
+        leave_sum: 0,
+    };
+}
+
+function payrollCashAuditAction(kind, verb) {
+    if (kind === 'remainder') return `payout_remainder_${verb}`;
+    if (kind === 'leave') return `payout_leave_${verb}`;
+    return `payout_advance_${verb}`;
 }
 
 async function loadPayrollCashMap(db, periodYm, employeeIds) {
@@ -191,6 +205,9 @@ async function loadPayrollCashMap(db, periodYm, employeeIds) {
         } else if (line.kind === 'remainder') {
             pack.remainders.push(line);
             pack.remainder_sum = Math.round((pack.remainder_sum + line.amount) * 100) / 100;
+        } else if (line.kind === 'leave') {
+            pack.leaves.push(line);
+            pack.leave_sum = Math.round((pack.leave_sum + line.amount) * 100) / 100;
         }
     }
     return map;
@@ -2467,14 +2484,14 @@ function createWorkScheduleRouter(db) {
                     : premiumRule.kind === 'fixed' || premiumRule.kind === 'fixed_full'
                       ? Number(premiumRule.amount) || 0
                       : 0;
-            const totalAccrued =
+            /** База без отпуска/б/л; leave_sum из ws_payroll_cash добавится ниже. */
+            const totalBase =
                 Math.round((baseAccrued + premiumAccrued + seniorityAccrued) * 100) / 100;
             /** Для hourly «плановый» = уже накапало (нет фиксированного месячного оклада). */
-            const totalPlanned =
+            const totalPlannedBase =
                 payType === 'hourly'
-                    ? totalAccrued
+                    ? totalBase
                     : Math.round((salaryRate + premiumPlanned + seniorityFull) * 100) / 100;
-            fot += totalAccrued;
             const salesMeta = salesBonusesMap.get(Number(e.user_id));
             const isSales = isSalesDepartmentName(e.department_name);
             employeesOut.push({
@@ -2505,15 +2522,17 @@ function createWorkScheduleRouter(db) {
                 seniority_pay_disabled: senDisabled,
                 sheet_row_highlight: Number(e.sheet_row_highlight) === 1 ? 1 : 0,
                 bitcop_employee_id: e.bitcop_employee_id != null ? Number(e.bitcop_employee_id) : null,
-                total_accrued: totalAccrued,
-                total_planned: totalPlanned,
+                total_accrued: totalBase,
+                total_planned: totalPlannedBase,
                 worked_days: days,
                 norm_days: normDays,
                 advances: [],
                 remainders: [],
+                leaves: [],
                 advance_sum: 0,
                 remainder_sum: 0,
-                debt: totalAccrued,
+                leave_sum: 0,
+                debt: totalBase,
             });
         }
         const cashMap = await loadPayrollCashMap(
@@ -2521,14 +2540,26 @@ function createWorkScheduleRouter(db) {
             ym,
             employeesOut.map((e) => e.id)
         );
+        fot = 0;
         for (const emp of employeesOut) {
-            const pack = cashMap.get(emp.id);
-            if (!pack) continue;
+            const pack = cashMap.get(emp.id) || emptyPayrollCashPack();
             emp.advances = pack.advances;
             emp.remainders = pack.remainders;
+            emp.leaves = pack.leaves;
             emp.advance_sum = pack.advance_sum;
             emp.remainder_sum = pack.remainder_sum;
-            emp.debt = Math.round((Number(emp.total_accrued) - pack.advance_sum - pack.remainder_sum) * 100) / 100;
+            emp.leave_sum = pack.leave_sum;
+            emp.total_accrued =
+                Math.round((Number(emp.total_accrued) + Number(emp.leave_sum || 0)) * 100) / 100;
+            emp.total_planned =
+                emp.pay_type === 'hourly'
+                    ? emp.total_accrued
+                    : Math.round((Number(emp.total_planned) + Number(emp.leave_sum || 0)) * 100) / 100;
+            emp.debt =
+                Math.round(
+                    (Number(emp.total_accrued) - pack.advance_sum - pack.remainder_sum) * 100
+                ) / 100;
+            fot += Number(emp.total_accrued) || 0;
         }
         await syncOverpayCarries(
             db,
@@ -2752,7 +2783,7 @@ function createWorkScheduleRouter(db) {
         await writeAudit(db, req, {
             entity_type: 'payroll',
             entity_id: `${employeeId}:${periodYm}`,
-            action: kind === 'advance' ? 'payout_advance_add' : 'payout_remainder_add',
+            action: payrollCashAuditAction(kind, 'add'),
             field_name: kind,
             old_value: null,
             new_value: `${amount}${note ? ' · ' + note : ''}`,
@@ -2768,6 +2799,9 @@ function createWorkScheduleRouter(db) {
         const [rows] = await db.query(`SELECT * FROM ws_payroll_cash WHERE id=? LIMIT 1`, [id]);
         const row = rows && rows[0];
         if (!row) return res.status(404).json({ success: false, error: 'not found' });
+        if (!PAYROLL_CASH_KINDS.has(String(row.kind || ''))) {
+            return res.status(400).json({ success: false, error: 'bad kind' });
+        }
         if (String(row.origin || '') === 'carry') {
             return res.status(400).json({
                 success: false,
@@ -2785,7 +2819,7 @@ function createWorkScheduleRouter(db) {
         await writeAudit(db, req, {
             entity_type: 'payroll',
             entity_id: `${row.employee_id}:${row.period_ym}`,
-            action: row.kind === 'advance' ? 'payout_advance_edit' : 'payout_remainder_edit',
+            action: payrollCashAuditAction(row.kind, 'edit'),
             field_name: row.kind,
             old_value: `${row.amount}${row.note ? ' · ' + row.note : ''}`,
             new_value: `${amount}${note ? ' · ' + note : ''}`,
@@ -2801,6 +2835,9 @@ function createWorkScheduleRouter(db) {
         const [rows] = await db.query(`SELECT * FROM ws_payroll_cash WHERE id=? LIMIT 1`, [id]);
         const row = rows && rows[0];
         if (!row) return res.status(404).json({ success: false, error: 'not found' });
+        if (!PAYROLL_CASH_KINDS.has(String(row.kind || ''))) {
+            return res.status(400).json({ success: false, error: 'bad kind' });
+        }
         if (String(row.origin || '') === 'carry') {
             return res.status(400).json({
                 success: false,
@@ -2811,7 +2848,7 @@ function createWorkScheduleRouter(db) {
         await writeAudit(db, req, {
             entity_type: 'payroll',
             entity_id: `${row.employee_id}:${row.period_ym}`,
-            action: row.kind === 'advance' ? 'payout_advance_delete' : 'payout_remainder_delete',
+            action: payrollCashAuditAction(row.kind, 'delete'),
             field_name: row.kind,
             old_value: `${row.amount}${row.note ? ' · ' + row.note : ''}`,
             new_value: null,
