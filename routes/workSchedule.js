@@ -148,8 +148,13 @@ function mapVacationRow(row) {
     };
 }
 
-/** advance/remainder — выплаты; leave — отпуск/больничный (входит в ИТОГО). */
-const PAYROLL_CASH_KINDS = new Set(['advance', 'remainder', 'leave']);
+/**
+ * advance/remainder — выплаты из ИТОГО;
+ * vacation/sick — отпуск / больничный (входят в ИТОГО и в карточки «Отпускные»/«Больничные»).
+ * leave — legacy (до выбора типа), читаем как vacation.
+ */
+const PAYROLL_CASH_KINDS = new Set(['advance', 'remainder', 'vacation', 'sick', 'leave']);
+const PAYROLL_LEAVE_KINDS = new Set(['vacation', 'sick', 'leave']);
 
 function parsePayrollCashAmount(raw) {
     const n = Number(String(raw == null ? '' : raw).replace(/\s/g, '').replace(',', '.'));
@@ -162,15 +167,27 @@ function emptyPayrollCashPack() {
         advances: [],
         remainders: [],
         leaves: [],
+        vacations: [],
+        sicks: [],
         advance_sum: 0,
         remainder_sum: 0,
         leave_sum: 0,
+        vacation_sum: 0,
+        sick_sum: 0,
     };
+}
+
+function normalizeLeaveCashKind(kind) {
+    const k = String(kind || '');
+    if (k === 'sick') return 'sick';
+    if (k === 'vacation' || k === 'leave') return 'vacation';
+    return null;
 }
 
 function payrollCashAuditAction(kind, verb) {
     if (kind === 'remainder') return `payout_remainder_${verb}`;
-    if (kind === 'leave') return `payout_leave_${verb}`;
+    if (kind === 'sick') return `payout_sick_${verb}`;
+    if (kind === 'vacation' || kind === 'leave') return `payout_vacation_${verb}`;
     return `payout_advance_${verb}`;
 }
 
@@ -190,9 +207,11 @@ async function loadPayrollCashMap(db, periodYm, employeeIds) {
         const eid = Number(r.employee_id);
         if (!map.has(eid)) map.set(eid, emptyPayrollCashPack());
         const pack = map.get(eid);
+        const rawKind = String(r.kind || '');
+        const leaveKind = normalizeLeaveCashKind(rawKind);
         const line = {
             id: Number(r.id),
-            kind: String(r.kind || ''),
+            kind: leaveKind || rawKind,
             amount: Number(r.amount) || 0,
             note: r.note || '',
             carry: String(r.origin || '') === 'carry',
@@ -205,9 +224,16 @@ async function loadPayrollCashMap(db, periodYm, employeeIds) {
         } else if (line.kind === 'remainder') {
             pack.remainders.push(line);
             pack.remainder_sum = Math.round((pack.remainder_sum + line.amount) * 100) / 100;
-        } else if (line.kind === 'leave') {
+        } else if (leaveKind) {
             pack.leaves.push(line);
             pack.leave_sum = Math.round((pack.leave_sum + line.amount) * 100) / 100;
+            if (leaveKind === 'sick') {
+                pack.sicks.push(line);
+                pack.sick_sum = Math.round((pack.sick_sum + line.amount) * 100) / 100;
+            } else {
+                pack.vacations.push(line);
+                pack.vacation_sum = Math.round((pack.vacation_sum + line.amount) * 100) / 100;
+            }
         }
     }
     return map;
@@ -624,7 +650,12 @@ async function recalcPayroll(db, employeeId, periodYm) {
         premiumManual != null && Number.isFinite(premiumManual)
             ? manualPremiumAmount(premiumManual, premiumSource, worked, normDays)
             : premiumFromRule;
-    const vacationPay = 0;
+    // Суммы из табеля (колонка «Отпуск / б/л»): vacation → Отпускные, sick → Больничные.
+    const cashPack =
+        (await loadPayrollCashMap(db, periodYm, [employeeId])).get(Number(employeeId)) ||
+        emptyPayrollCashPack();
+    const vacationPay = Math.round((Number(cashPack.vacation_sum) || 0) * 100) / 100;
+    sickPay = Math.round((sickPay + (Number(cashPack.sick_sum) || 0)) * 100) / 100;
     const total =
         Math.round(
             (base + premium + seniority + vacationPay + sickPay + dayoffPay + businessTripPay + vacationCompensation) *
@@ -2529,9 +2560,13 @@ function createWorkScheduleRouter(db) {
                 advances: [],
                 remainders: [],
                 leaves: [],
+                vacations: [],
+                sicks: [],
                 advance_sum: 0,
                 remainder_sum: 0,
                 leave_sum: 0,
+                vacation_sum: 0,
+                sick_sum: 0,
                 debt: totalBase,
             });
         }
@@ -2546,9 +2581,13 @@ function createWorkScheduleRouter(db) {
             emp.advances = pack.advances;
             emp.remainders = pack.remainders;
             emp.leaves = pack.leaves;
+            emp.vacations = pack.vacations;
+            emp.sicks = pack.sicks;
             emp.advance_sum = pack.advance_sum;
             emp.remainder_sum = pack.remainder_sum;
             emp.leave_sum = pack.leave_sum;
+            emp.vacation_sum = pack.vacation_sum;
+            emp.sick_sum = pack.sick_sum;
             emp.total_accrued =
                 Math.round((Number(emp.total_accrued) + Number(emp.leave_sum || 0)) * 100) / 100;
             emp.total_planned =
@@ -2757,7 +2796,7 @@ function createWorkScheduleRouter(db) {
         });
     });
 
-    /** Аванс / остаток табеля: несколько сумм с комментарием за месяц. */
+    /** Аванс / остаток / отпуск / больничный табеля: несколько сумм с комментарием за месяц. */
     router.post('/sheet/payouts', async (req, res) => {
         const a = actorOf(req);
         if (!isAccounting(a)) return res.status(403).json({ success: false, error: 'forbidden' });
@@ -2765,9 +2804,17 @@ function createWorkScheduleRouter(db) {
         const b = req.body || {};
         const employeeId = Number(b.employee_id);
         const periodYm = String(b.period_ym || calc.moscowYmd().slice(0, 7));
-        const kind = String(b.kind || '');
-        if (!employeeId || !/^\d{4}-\d{2}$/.test(periodYm) || !PAYROLL_CASH_KINDS.has(kind)) {
-            return res.status(400).json({ success: false, error: 'bad params' });
+        let kind = String(b.kind || '');
+        if (kind === 'leave') kind = 'vacation';
+        if (
+            !employeeId ||
+            !/^\d{4}-\d{2}$/.test(periodYm) ||
+            !['advance', 'remainder', 'vacation', 'sick'].includes(kind)
+        ) {
+            return res.status(400).json({
+                success: false,
+                error: 'bad params (kind: advance|remainder|vacation|sick)',
+            });
         }
         const amount = parsePayrollCashAmount(b.amount);
         if (amount == null) return res.status(400).json({ success: false, error: 'Сумма не может быть 0' });
@@ -2788,7 +2835,7 @@ function createWorkScheduleRouter(db) {
             old_value: null,
             new_value: `${amount}${note ? ' · ' + note : ''}`,
         });
-        res.json({ success: true, id: ins.insertId });
+        res.json({ success: true, id: ins.insertId, kind });
     });
 
     router.patch('/sheet/payouts/:id', async (req, res) => {
@@ -2812,19 +2859,33 @@ function createWorkScheduleRouter(db) {
         const amount = parsePayrollCashAmount(b.amount);
         if (amount == null) return res.status(400).json({ success: false, error: 'Сумма не может быть 0' });
         const note = String(b.note != null ? b.note : row.note || '').trim().slice(0, 500);
+        let nextKind = normalizeLeaveCashKind(row.kind) || String(row.kind || '');
+        if (b.kind != null && String(b.kind).trim()) {
+            let want = String(b.kind).trim();
+            if (want === 'leave') want = 'vacation';
+            const rowLeave = PAYROLL_LEAVE_KINDS.has(String(row.kind || ''));
+            if (rowLeave && (want === 'vacation' || want === 'sick')) {
+                nextKind = want;
+            } else if (want !== String(row.kind) && want !== nextKind) {
+                return res.status(400).json({
+                    success: false,
+                    error: 'Нельзя сменить тип записи на другой раздел',
+                });
+            }
+        }
         await db.query(
-            `UPDATE ws_payroll_cash SET amount=?, note=?, updated_at=? WHERE id=?`,
-            [amount, note || null, calc.moscowNowSql(), id]
+            `UPDATE ws_payroll_cash SET kind=?, amount=?, note=?, updated_at=? WHERE id=?`,
+            [nextKind, amount, note || null, calc.moscowNowSql(), id]
         );
         await writeAudit(db, req, {
             entity_type: 'payroll',
             entity_id: `${row.employee_id}:${row.period_ym}`,
-            action: payrollCashAuditAction(row.kind, 'edit'),
-            field_name: row.kind,
-            old_value: `${row.amount}${row.note ? ' · ' + row.note : ''}`,
-            new_value: `${amount}${note ? ' · ' + note : ''}`,
+            action: payrollCashAuditAction(nextKind, 'edit'),
+            field_name: nextKind,
+            old_value: `${row.kind}:${row.amount}${row.note ? ' · ' + row.note : ''}`,
+            new_value: `${nextKind}:${amount}${note ? ' · ' + note : ''}`,
         });
-        res.json({ success: true, id });
+        res.json({ success: true, id, kind: nextKind });
     });
 
     router.delete('/sheet/payouts/:id', async (req, res) => {

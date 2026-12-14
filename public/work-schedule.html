@@ -2095,6 +2095,19 @@
               </div>
               <div class="card-body">
                 <p class="small text-muted mb-2" id="dg-ws-paycash-meta"></p>
+                <div id="dg-ws-paycash-leave-type" class="mb-3 d-none" role="group" aria-label="Тип начисления">
+                  <div class="form-label mb-1">Тип</div>
+                  <div class="d-flex flex-wrap gap-3">
+                    <div class="form-check mb-0">
+                      <input class="form-check-input" type="radio" name="dg-ws-paycash-leave-kind" id="dg-ws-paycash-kind-vacation" value="vacation" checked />
+                      <label class="form-check-label" for="dg-ws-paycash-kind-vacation">Отпуск</label>
+                    </div>
+                    <div class="form-check mb-0">
+                      <input class="form-check-input" type="radio" name="dg-ws-paycash-leave-kind" id="dg-ws-paycash-kind-sick" value="sick" />
+                      <label class="form-check-label" for="dg-ws-paycash-kind-sick">Больничный</label>
+                    </div>
+                  </div>
+                </div>
                 <div class="row g-2 align-items-end mb-3">
                   <div class="col-4">
                     <label class="form-label" for="dg-ws-paycash-amount">Сумма, ₽</label>
@@ -4408,14 +4421,41 @@
 
   function payCashKindTitle(kind) {
     if (kind === "remainder") return "Остаток";
-    if (kind === "leave") return "Отпуск / б/л";
+    if (kind === "leave" || kind === "vacation" || kind === "sick") return "Отпуск / б/л";
     return "Аванс";
+  }
+
+  function payCashLeaveTypeLabel(kind) {
+    return kind === "sick" ? "Больничный" : "Отпуск";
+  }
+
+  function isPayCashLeaveMode(kind) {
+    return kind === "leave" || kind === "vacation" || kind === "sick";
   }
 
   function normalizePayCashKind(kind) {
     if (kind === "remainder") return "remainder";
-    if (kind === "leave") return "leave";
+    if (isPayCashLeaveMode(kind)) return "leave";
     return "advance";
+  }
+
+  function selectedLeaveCashKind() {
+    var sick = document.getElementById("dg-ws-paycash-kind-sick");
+    if (sick && sick.checked) return "sick";
+    return "vacation";
+  }
+
+  function setLeaveCashKind(kind) {
+    var vac = document.getElementById("dg-ws-paycash-kind-vacation");
+    var sick = document.getElementById("dg-ws-paycash-kind-sick");
+    var isSick = kind === "sick";
+    if (vac) vac.checked = !isSick;
+    if (sick) sick.checked = isSick;
+  }
+
+  function syncPayCashLeaveTypeUi(on) {
+    var box = document.getElementById("dg-ws-paycash-leave-type");
+    if (box) box.classList.toggle("d-none", !on);
   }
 
   function payCashWhen(v) {
@@ -4453,8 +4493,10 @@
     var ctx = state.payCash;
     var emp = currentPayCashEmp();
     if (!ctx || !emp) return;
-    var lines = payCashLines(emp, ctx.kind);
-    var sum = payCashSum(emp, ctx.kind);
+    var leaveMode = isPayCashLeaveMode(ctx.kind);
+    syncPayCashLeaveTypeUi(leaveMode);
+    var lines = payCashLines(emp, leaveMode ? "leave" : ctx.kind);
+    var sum = payCashSum(emp, leaveMode ? "leave" : ctx.kind);
     var title = document.getElementById("dg-ws-paycash-title");
     if (title) title.textContent = payCashKindTitle(ctx.kind);
     var meta = document.getElementById("dg-ws-paycash-meta");
@@ -4463,7 +4505,9 @@
         (emp.full_name || "") +
         " · " +
         formatMonthRu(ctx.month) +
-        " · можно добавить несколько сумм, у каждой свой комментарий";
+        (leaveMode
+          ? " · выберите тип (отпуск или больничный), можно несколько сумм"
+          : " · можно добавить несколько сумм, у каждой свой комментарий");
     }
     var saveBtn = document.getElementById("dg-ws-paycash-save");
     if (saveBtn) saveBtn.textContent = ctx.editId ? "Сохранить" : "Добавить";
@@ -4474,9 +4518,15 @@
       } else {
         list.innerHTML = lines
           .map(function (line) {
+            var typeBadge = leaveMode
+              ? '<span class="badge badge-light mr-1">' +
+                escapeHtml(payCashLeaveTypeLabel(line.kind)) +
+                "</span>"
+              : "";
             return (
               '<div class="dg-ws-paycash-item">' +
-              '<div><div class="fw-semibold">' +
+              "<div><div class=\"fw-semibold\">" +
+              typeBadge +
               escapeHtml(money(line.amount)) +
               '</div><div class="small text-muted">' +
               escapeHtml(payCashWhen(line.created_at)) +
@@ -4500,13 +4550,17 @@
     var sumEl = document.getElementById("dg-ws-paycash-sum");
     if (sumEl) {
       var debt = emp.debt != null ? Number(emp.debt) : 0;
-      if (ctx.kind === "leave") {
+      if (leaveMode) {
         sumEl.innerHTML =
-          "Сумма отпуска / б/л: <strong>" +
+          "Отпускные <strong>" +
+          escapeHtml(money(emp.vacation_sum || 0)) +
+          "</strong> · больничные <strong>" +
+          escapeHtml(money(emp.sick_sum || 0)) +
+          "</strong> · всего в Итого <strong>" +
           escapeHtml(money(sum)) +
-          "</strong> · входит в Итого <strong>" +
+          "</strong> (из " +
           escapeHtml(money(emp.total_accrued)) +
-          "</strong> = оклад + премия + стаж + отпуск/б/л";
+          ")";
       } else {
         var kindGen = ctx.kind === "remainder" ? "остатка" : "аванса";
         sumEl.innerHTML =
@@ -4526,8 +4580,9 @@
     }
     var noteEl = document.getElementById("dg-ws-paycash-note");
     if (noteEl && !ctx.editId) {
-      noteEl.placeholder =
-        ctx.kind === "leave" ? "например отпуск, больничный с … по …" : "за что эта сумма";
+      noteEl.placeholder = leaveMode
+        ? "например с 01 по 14 · пояснение"
+        : "за что эта сумма";
     }
   }
 
@@ -4536,9 +4591,10 @@
       return Number(e.id) === Number(empId);
     });
     if (!emp) return;
+    var mode = normalizePayCashKind(kind);
     state.payCash = {
       empId: empId,
-      kind: normalizePayCashKind(kind),
+      kind: mode,
       month: state.filters.month || defaultMonthStr(),
       editId: null,
     };
@@ -4546,6 +4602,7 @@
     var note = document.getElementById("dg-ws-paycash-note");
     if (amount) amount.value = "";
     if (note) note.value = "";
+    if (mode === "leave") setLeaveCashKind("vacation");
     renderPayCashBody();
     showPayCashOverlay(true);
     setTimeout(function () {
@@ -4563,7 +4620,8 @@
     var ctx = state.payCash;
     var emp = currentPayCashEmp();
     if (!ctx || !emp) return;
-    var line = payCashLines(emp, ctx.kind).find(function (x) {
+    var leaveMode = isPayCashLeaveMode(ctx.kind);
+    var line = payCashLines(emp, leaveMode ? "leave" : ctx.kind).find(function (x) {
       return Number(x.id) === Number(id);
     });
     if (!line) return;
@@ -4572,6 +4630,7 @@
     var note = document.getElementById("dg-ws-paycash-note");
     if (amount) amount.value = String(line.amount).replace(".", ",");
     if (note) note.value = line.note || "";
+    if (leaveMode) setLeaveCashKind(line.kind === "sick" ? "sick" : "vacation");
     renderPayCashBody();
     if (amount) amount.focus();
   }
@@ -4587,6 +4646,8 @@
       toast("warning", "Введите сумму");
       return;
     }
+    var leaveMode = isPayCashLeaveMode(ctx.kind);
+    var saveKind = leaveMode ? selectedLeaveCashKind() : ctx.kind;
     var btn = document.getElementById("dg-ws-paycash-save");
     var editing = !!ctx.editId;
     var run = function () {
@@ -4594,7 +4655,11 @@
         ? api("/sheet/payouts/" + ctx.editId, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ amount: amount, note: note }),
+            body: JSON.stringify(
+              leaveMode
+                ? { amount: amount, note: note, kind: saveKind }
+                : { amount: amount, note: note }
+            ),
           })
         : api("/sheet/payouts", {
             method: "POST",
@@ -4602,7 +4667,7 @@
             body: JSON.stringify({
               employee_id: ctx.empId,
               period_ym: ctx.month,
-              kind: ctx.kind,
+              kind: saveKind,
               amount: amount,
               note: note,
             }),
@@ -4612,6 +4677,7 @@
         ctx.editId = null;
         if (amountEl) amountEl.value = "";
         if (noteEl) noteEl.value = "";
+        if (leaveMode) setLeaveCashKind(saveKind);
         return loadSheet().then(function () {
           renderPayCashBody();
         });
@@ -4630,7 +4696,8 @@
     var ctx = state.payCash;
     var emp = currentPayCashEmp();
     if (!ctx || !emp) return;
-    var line = payCashLines(emp, ctx.kind).find(function (x) {
+    var leaveMode = isPayCashLeaveMode(ctx.kind);
+    var line = payCashLines(emp, leaveMode ? "leave" : ctx.kind).find(function (x) {
       return Number(x.id) === Number(id);
     });
     if (!line) return;
@@ -4640,11 +4707,12 @@
       text.textContent =
         "Удалить " +
         money(line.amount) +
-        (line.note ? " («" + line.note + "»)" : "") +
+        (leaveMode ? " («" + payCashLeaveTypeLabel(line.kind) + "»)" : "") +
+        (line.note ? " — " + line.note : "") +
         "? Сумма уйдёт из «" +
-        payCashKindTitle(ctx.kind) +
+        (leaveMode ? payCashLeaveTypeLabel(line.kind) : payCashKindTitle(ctx.kind)) +
         "», " +
-        (ctx.kind === "leave" ? "Итого пересчитается." : "долг пересчитается.");
+        (leaveMode ? "Итого и расчёт ЗП пересчитаются." : "долг пересчитается.");
     }
     showPayCashDelete(true);
   }
