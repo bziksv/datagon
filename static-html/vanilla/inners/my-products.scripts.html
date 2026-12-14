@@ -5289,20 +5289,22 @@
         }
         initColumnResizeHandles();
         await loadSites();
-        if (window.DatagonMyProductsHistory && window.DatagonMyProductsHistory.refreshSitesAndActors) {
-          await window.DatagonMyProductsHistory.refreshSitesAndActors();
-        }
         parseUrlToForm();
         mergeMyProductsPrefsFromStorage();
         syncHeaderSearchMirrorFromPrimary();
         updateSubtitle();
         updateSortHeaders();
-        loadBuyVsCompSnapshot();
-        await load();
-        if (window.DatagonMyProductsHistory && window.DatagonMyProductsHistory.load) {
-          // Первая загрузка журнала — последние 100 без обязательного сотрудника.
-          window.DatagonMyProductsHistory.load();
+        // Список — сразу; журнал/алерты не блокируют первую отрисовку таблицы.
+        const listP = load();
+        if (window.DatagonMyProductsHistory && window.DatagonMyProductsHistory.refreshSitesAndActors) {
+          window.DatagonMyProductsHistory.refreshSitesAndActors().then(function () {
+            if (window.DatagonMyProductsHistory && window.DatagonMyProductsHistory.load) {
+              window.DatagonMyProductsHistory.load();
+            }
+          }).catch(function () {});
         }
+        loadBuyVsCompSnapshot();
+        await listP;
         mpRefreshFloatingAfterLayout();
       })();
     })();

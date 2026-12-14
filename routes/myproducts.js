@@ -24,7 +24,6 @@ const {
     listMyProductFieldLogGlobal,
     listMyProductFieldLogActors,
     logMyProductFieldChange,
-    sqlStickerSortBucket,
     STICKER_MANUAL_FIELDS,
     FIELD_LABELS,
     isSaleActive,
@@ -45,7 +44,8 @@ let myProductsSourceEnabledReady = false;
 let myProductsPackColsReady = false;
 const PRICE_HOLD_ALLOWED_DAYS = new Set([30, 60, 90, 180]);
 const MY_PRODUCTS_CACHE_TTL_MS = 120000;
-const MY_PRODUCTS_STATS_CACHE_TTL_MS = 15000;
+/** Stats раньше 15s — при каждой загрузке страницы снова били JOIN ms_export (~0.6s). */
+const MY_PRODUCTS_STATS_CACHE_TTL_MS = 120000;
 const { myProductsResponseCache, myProductsGapSetCache, myProductsStatsCache, invalidateMyProductsCaches } = require('../lib/datagonMyProductsCache');
 
 /** Единый ключ кэша отбора по Δ — и для списка, и для bulk sync цен. */
@@ -791,13 +791,23 @@ function myProductsRouterFactory(db, settings) {
 
             const matchAuditSql = sqlMatchAuditJoinAndWhere(matchAuditFilter);
             const priceHoldSql = sqlPriceHoldWhere(price_hold);
-            const msJoins = sqlMyProductsMsExportJoins('mp');
-            const stickerBucket = sqlStickerSortBucket('mp');
+            const sortByNorm = String(sort_by || '').toLowerCase();
+            // JOIN ms_export (~0.6s на site_id=2) нужен только для фильтра «связь с МС»
+            // или сортировки по остатку МС. Раньше JOIN + ORDER BY sticker-bucket
+            // висели на каждом sort_by=id и удваивали нагрузку вместе с COUNT/stats.
+            const needsMsJoin =
+                ms_linked === '1' ||
+                ms_linked === '0' ||
+                sortByNorm === 'sticker_ms_stock';
+            const msJoins = needsMsJoin ? sqlMyProductsMsExportJoins('mp') : '';
+            const stockSelect = needsMsJoin
+                ? ', COALESCE(ms_link_src.stock, ms_link_sku.stock) AS sticker_ms_stock_sql'
+                : '';
             const gapJoinSql = isGapFilterEnabled ? sqlGapEligibleJoin(gap_competitor) : '';
             let q = `
                 SELECT 
-                    mp.*,
-                    COALESCE(ms_link_src.stock, ms_link_sku.stock) AS sticker_ms_stock_sql
+                    mp.*
+                    ${stockSelect}
                 FROM my_products mp
                 ${msJoins}
                 ${matchAuditSql.joinSql}
@@ -806,7 +816,10 @@ function myProductsRouterFactory(db, settings) {
                 ${matchAuditSql.whereSql}
                 ${priceHoldSql}
             `;
-            let qc = `SELECT COUNT(*) as total FROM my_products mp ${msJoins} ${matchAuditSql.joinSql}${gapJoinSql} WHERE 1=1${matchAuditSql.whereSql}${priceHoldSql}`;
+            // COUNT без ms_export, если фильтр ms_linked не активен (join не влияет на число строк).
+            const countNeedsMsJoin = ms_linked === '1' || ms_linked === '0';
+            const countMsJoins = countNeedsMsJoin ? sqlMyProductsMsExportJoins('mp') : '';
+            let qc = `SELECT COUNT(*) as total FROM my_products mp ${countMsJoins} ${matchAuditSql.joinSql}${gapJoinSql} WHERE 1=1${matchAuditSql.whereSql}${priceHoldSql}`;
             let p = [], pc = [];
 
             if (site_id && site_id !== 'all') { 
@@ -870,17 +883,19 @@ function myProductsRouterFactory(db, settings) {
             }
 
             if (ms_linked === '1') {
-                const cond = `EXISTS (SELECT 1 FROM ms_export ms WHERE ${sqlMsExportMatchesProduct('ms', 'mp')} LIMIT 1)`;
+                // Через JOIN ms_export (индекс по code), не коррелированный EXISTS + UPPER(TRIM).
+                const cond = sqlMyProductsLinkedPredicate();
                 q += ` AND ${cond}`;
                 qc += ` AND ${cond}`;
             } else if (ms_linked === '0') {
-                const cond = `NOT EXISTS (SELECT 1 FROM ms_export ms WHERE ${sqlMsExportMatchesProduct('ms', 'mp')} LIMIT 1)`;
+                const cond = `NOT (${sqlMyProductsLinkedPredicate()})`;
                 q += ` AND ${cond}`;
                 qc += ` AND ${cond}`;
             }
             const qBase = q;
-            // Наклейки: «Есть в наличии» (остаток МС) — в начале; снят/не поставляется — в конце.
-            q += ` ORDER BY ${stickerBucket} ASC, ${sortField} ${sortDirection}`;
+            // Сортировка только по выбранному полю. (Раньше всегда первым шёл
+            // sticker-bucket через JOIN ms_export — даже при sort_by=id.)
+            q += ` ORDER BY ${sortField} ${sortDirection}`;
             const qPaged = `${q} LIMIT ? OFFSET ?`;
             const pPaged = [...p, l, o];
             
@@ -1370,7 +1385,7 @@ function myProductsRouterFactory(db, settings) {
         }
         const keyList = [...keys];
         const [linkedRows] = await db.query(
-            `SELECT UPPER(TRIM(COALESCE(code,''))) AS k FROM ms_export WHERE UPPER(TRIM(COALESCE(code,''))) IN (${keyList.map(() => '?').join(',')})`,
+            `SELECT code AS k FROM ms_export WHERE code IN (${keyList.map(() => '?').join(',')})`,
             keyList
         );
         const linked = new Set((linkedRows || []).map((row) => String(row.k || '').trim()));
@@ -1400,16 +1415,18 @@ function myProductsRouterFactory(db, settings) {
                 return res.json(cached.rows);
             }
 
+            // Базовые счётчики без JOIN (~50ms). Раньше LEFT JOIN ms_export на GROUP BY
+            // давал ~0.6s и вместе с list удваивал нагрузку на открытии страницы.
+            const filterByLink = ms_linked === '1' || ms_linked === '0';
             let q = `
                 SELECT
                     mp.site_id,
                     SUM(CASE WHEN mp.is_active = 1 THEN 1 ELSE 0 END) as total,
                     SUM(CASE WHEN mp.is_active = 1 AND COALESCE(mp.source_enabled, 1) = 1 THEN 1 ELSE 0 END) as active,
                     SUM(CASE WHEN mp.is_active = 1 AND COALESCE(mp.source_enabled, 1) = 0 THEN 1 ELSE 0 END) as disabled,
-                    SUM(CASE WHEN mp.is_active = 0 THEN 1 ELSE 0 END) as disappeared,
-                    SUM(CASE WHEN mp.is_active = 1 AND ${sqlMyProductsLinkedPredicate()} THEN 1 ELSE 0 END) as linked
+                    SUM(CASE WHEN mp.is_active = 0 THEN 1 ELSE 0 END) as disappeared
                 FROM my_products mp
-                ${sqlMyProductsMsExportJoins('mp')}
+                ${filterByLink ? sqlMyProductsMsExportJoins('mp') : ''}
                 WHERE 1=1
             `;
             const p = [];
@@ -1435,9 +1452,88 @@ function myProductsRouterFactory(db, settings) {
                 q += ` AND NOT (${sqlMyProductsLinkedPredicate()})`;
             }
             q += ' GROUP BY mp.site_id';
-            const [rows] = await db.query(`
-                ${q}
-            `, p);
+            const [baseRows] = await db.query(q, p);
+            let linkedBySite = new Map();
+            if (!filterByLink) {
+                // KPI «в МС»: два UNION-полуjoin по индексу code (без OR в ON).
+                let lq = `
+                    SELECT site_id, COUNT(*) AS linked FROM (
+                      SELECT DISTINCT mp.id, mp.site_id
+                      FROM my_products mp
+                      INNER JOIN ms_export ms
+                        ON ms.code = UPPER(TRIM(COALESCE(NULLIF(TRIM(COALESCE(mp.cms_product_id,'')), ''), mp.source_id)))
+                      WHERE mp.is_active = 1
+                      UNION
+                      SELECT DISTINCT mp.id, mp.site_id
+                      FROM my_products mp
+                      INNER JOIN ms_export ms
+                        ON TRIM(COALESCE(mp.sku,'')) <> ''
+                       AND ms.code = UPPER(TRIM(COALESCE(mp.sku,'')))
+                      WHERE mp.is_active = 1
+                    ) x
+                    WHERE 1=1
+                `;
+                const lp = [];
+                // site/currency/source filters applied inside both branches via outer wrap is hard —
+                // filter after: keep site_id in select, apply optional HAVING via WHERE on outer.
+                if (site_id && site_id !== 'all') {
+                    lq += ' AND site_id = ?';
+                    lp.push(site_id);
+                }
+                lq += ' GROUP BY site_id';
+                try {
+                    // Если нужны доп. фильтры source/currency — повтор с WHERE в ветках.
+                    if (
+                        (source_enabled !== undefined && source_enabled !== 'all') ||
+                        currencyKey !== 'all'
+                    ) {
+                        lq = `
+                          SELECT site_id, COUNT(*) AS linked FROM (
+                            SELECT DISTINCT mp.id, mp.site_id
+                            FROM my_products mp
+                            INNER JOIN ms_export ms
+                              ON ms.code = UPPER(TRIM(COALESCE(NULLIF(TRIM(COALESCE(mp.cms_product_id,'')), ''), mp.source_id)))
+                            WHERE mp.is_active = 1
+                            ${source_enabled !== undefined && source_enabled !== 'all' ? ' AND COALESCE(mp.source_enabled, 1) = ?' : ''}
+                            ${currencyKey !== 'all' ? ' AND UPPER(TRIM(COALESCE(mp.currency, \'\'))) = ?' : ''}
+                            UNION
+                            SELECT DISTINCT mp.id, mp.site_id
+                            FROM my_products mp
+                            INNER JOIN ms_export ms
+                              ON TRIM(COALESCE(mp.sku,'')) <> ''
+                             AND ms.code = UPPER(TRIM(COALESCE(mp.sku,'')))
+                            WHERE mp.is_active = 1
+                            ${source_enabled !== undefined && source_enabled !== 'all' ? ' AND COALESCE(mp.source_enabled, 1) = ?' : ''}
+                            ${currencyKey !== 'all' ? ' AND UPPER(TRIM(COALESCE(mp.currency, \'\'))) = ?' : ''}
+                          ) x
+                          WHERE 1=1
+                          ${site_id && site_id !== 'all' ? ' AND site_id = ?' : ''}
+                          GROUP BY site_id
+                        `;
+                        lp.length = 0;
+                        if (source_enabled !== undefined && source_enabled !== 'all') lp.push(source_enabled);
+                        if (currencyKey !== 'all') lp.push(currencyKey);
+                        if (source_enabled !== undefined && source_enabled !== 'all') lp.push(source_enabled);
+                        if (currencyKey !== 'all') lp.push(currencyKey);
+                        if (site_id && site_id !== 'all') lp.push(site_id);
+                    }
+                    const [lrows] = await db.query(lq, lp);
+                    (lrows || []).forEach((r) => {
+                        linkedBySite.set(Number(r.site_id), Number(r.linked) || 0);
+                    });
+                } catch (_) {
+                    linkedBySite = new Map();
+                }
+            }
+            const rows = (baseRows || []).map((r) => ({
+                ...r,
+                linked:
+                    ms_linked === '1'
+                        ? Number(r.total) || 0
+                        : ms_linked === '0'
+                          ? 0
+                          : linkedBySite.get(Number(r.site_id)) || 0,
+            }));
             if (myProductsStatsCache.size > 64) {
                 for (const [k, v] of myProductsStatsCache) {
                     if (v.exp <= now) myProductsStatsCache.delete(k);
@@ -1843,6 +1939,9 @@ function myProductsRouterFactory(db, settings) {
         if (isGapFilterEnabled) {
             joinSql += sqlGapEligibleJoin(gap_competitor);
         }
+        if (ms_linked === '1' || ms_linked === '0') {
+            joinSql += sqlMyProductsMsExportJoins('mp');
+        }
         let whereSql = `WHERE 1=1${matchAuditSql.whereSql}${priceHoldSql}`;
         const params = [];
 
@@ -1890,9 +1989,9 @@ function myProductsRouterFactory(db, settings) {
             params.push(currencyNorm);
         }
         if (ms_linked === '1') {
-            whereSql += ` AND EXISTS (SELECT 1 FROM ms_export ms WHERE ${sqlMsExportMatchesProduct('ms', 'mp')} LIMIT 1)`;
+            whereSql += ` AND ${sqlMyProductsLinkedPredicate()}`;
         } else if (ms_linked === '0') {
-            whereSql += ` AND NOT EXISTS (SELECT 1 FROM ms_export ms WHERE ${sqlMsExportMatchesProduct('ms', 'mp')} LIMIT 1)`;
+            whereSql += ` AND NOT (${sqlMyProductsLinkedPredicate()})`;
         }
 
         const applied_filters = {
