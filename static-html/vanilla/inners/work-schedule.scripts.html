@@ -2169,21 +2169,29 @@
       } else {
         list.innerHTML = lines
           .map(function (line) {
-            var typeBadge = leaveMode
-              ? '<span class="badge badge-light mr-1">' +
+            var typeTag = "";
+            if (leaveMode) {
+              var isSick = line.kind === "sick";
+              typeTag =
+                '<span class="dg-ws-paycash-kind-tag ' +
+                (isSick ? "is-sick" : "is-vacation") +
+                '">' +
                 escapeHtml(payCashLeaveTypeLabel(line.kind)) +
-                "</span>"
-              : "";
+                "</span>";
+            }
             return (
               '<div class="dg-ws-paycash-item">' +
-              "<div><div class=\"fw-semibold\">" +
-              typeBadge +
+              '<div class="dg-ws-paycash-item-main">' +
+              '<div class="dg-ws-paycash-item-top">' +
+              typeTag +
+              '<span class="dg-ws-paycash-amt">' +
               escapeHtml(money(line.amount)) +
-              '</div><div class="small text-muted">' +
+              "</span></div>" +
+              '<div class="dg-ws-paycash-item-meta">' +
               escapeHtml(payCashWhen(line.created_at)) +
               (line.note ? " · " + escapeHtml(line.note) : "") +
               "</div></div>" +
-              '<div class="d-flex gap-1 flex-shrink-0">' +
+              '<div class="dg-ws-paycash-item-actions">' +
               (line.carry
                 ? '<span class="small text-muted">из долга</span>'
                 : '<button type="button" class="btn btn-sm btn-outline-secondary" data-paycash-edit="' +

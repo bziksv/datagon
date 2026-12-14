@@ -568,19 +568,83 @@
   .dg-ws-paycash-list {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: 0.4rem;
     max-height: 280px;
     overflow: auto;
   }
+  .dg-ws-paycash-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem 1.25rem;
+    align-items: center;
+  }
+  .dg-ws-paycash-kind-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+    cursor: pointer;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+  .dg-ws-paycash-kind-opt input {
+    position: static;
+    float: none;
+    margin: 0;
+    width: 1rem;
+    height: 1rem;
+  }
   .dg-ws-paycash-item {
     display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
+    gap: 0.75rem;
+    align-items: center;
     justify-content: space-between;
-    padding: 0.4rem 0.5rem;
+    padding: 0.5rem 0.65rem;
     border: 1px solid #e6e9ee;
     border-radius: 0.35rem;
     background: #fff;
+  }
+  .dg-ws-paycash-item-main {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .dg-ws-paycash-item-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.55rem;
+  }
+  .dg-ws-paycash-amt {
+    font-weight: 600;
+  }
+  .dg-ws-paycash-item-meta {
+    margin-top: 0.15rem;
+    font-size: 0.8rem;
+    color: #6c757d;
+    word-break: break-word;
+  }
+  .dg-ws-paycash-item-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 0.35rem;
+    align-items: center;
+  }
+  .dg-ws-paycash-kind-tag {
+    display: inline-block;
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.25rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+  }
+  .dg-ws-paycash-kind-tag.is-vacation {
+    background: #e8f6ee;
+    color: #1b7a45;
+  }
+  .dg-ws-paycash-kind-tag.is-sick {
+    background: #fff3e0;
+    color: #b86e00;
   }
   .dg-ws-sheet td.dg-ws-pay-debt .dg-ws-pay-main {
     font-weight: 700;
@@ -2097,15 +2161,15 @@
                 <p class="small text-muted mb-2" id="dg-ws-paycash-meta"></p>
                 <div id="dg-ws-paycash-leave-type" class="mb-3 d-none" role="group" aria-label="Тип начисления">
                   <div class="form-label mb-1">Тип</div>
-                  <div class="d-flex flex-wrap gap-3">
-                    <div class="form-check mb-0">
-                      <input class="form-check-input" type="radio" name="dg-ws-paycash-leave-kind" id="dg-ws-paycash-kind-vacation" value="vacation" checked />
-                      <label class="form-check-label" for="dg-ws-paycash-kind-vacation">Отпуск</label>
-                    </div>
-                    <div class="form-check mb-0">
-                      <input class="form-check-input" type="radio" name="dg-ws-paycash-leave-kind" id="dg-ws-paycash-kind-sick" value="sick" />
-                      <label class="form-check-label" for="dg-ws-paycash-kind-sick">Больничный</label>
-                    </div>
+                  <div class="dg-ws-paycash-kinds">
+                    <label class="dg-ws-paycash-kind-opt" for="dg-ws-paycash-kind-vacation">
+                      <input type="radio" name="dg-ws-paycash-leave-kind" id="dg-ws-paycash-kind-vacation" value="vacation" checked />
+                      <span>Отпуск</span>
+                    </label>
+                    <label class="dg-ws-paycash-kind-opt" for="dg-ws-paycash-kind-sick">
+                      <input type="radio" name="dg-ws-paycash-leave-kind" id="dg-ws-paycash-kind-sick" value="sick" />
+                      <span>Больничный</span>
+                    </label>
                   </div>
                 </div>
                 <div class="row g-2 align-items-end mb-3">
@@ -4518,21 +4582,29 @@
       } else {
         list.innerHTML = lines
           .map(function (line) {
-            var typeBadge = leaveMode
-              ? '<span class="badge badge-light mr-1">' +
+            var typeTag = "";
+            if (leaveMode) {
+              var isSick = line.kind === "sick";
+              typeTag =
+                '<span class="dg-ws-paycash-kind-tag ' +
+                (isSick ? "is-sick" : "is-vacation") +
+                '">' +
                 escapeHtml(payCashLeaveTypeLabel(line.kind)) +
-                "</span>"
-              : "";
+                "</span>";
+            }
             return (
               '<div class="dg-ws-paycash-item">' +
-              "<div><div class=\"fw-semibold\">" +
-              typeBadge +
+              '<div class="dg-ws-paycash-item-main">' +
+              '<div class="dg-ws-paycash-item-top">' +
+              typeTag +
+              '<span class="dg-ws-paycash-amt">' +
               escapeHtml(money(line.amount)) +
-              '</div><div class="small text-muted">' +
+              "</span></div>" +
+              '<div class="dg-ws-paycash-item-meta">' +
               escapeHtml(payCashWhen(line.created_at)) +
               (line.note ? " · " + escapeHtml(line.note) : "") +
               "</div></div>" +
-              '<div class="d-flex gap-1 flex-shrink-0">' +
+              '<div class="dg-ws-paycash-item-actions">' +
               (line.carry
                 ? '<span class="small text-muted">из долга</span>'
                 : '<button type="button" class="btn btn-sm btn-outline-secondary" data-paycash-edit="' +
