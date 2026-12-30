@@ -727,6 +727,11 @@ async function recalcPayroll(db, employeeId, periodYm) {
         vacation_pay: vacationPay,
         sick_pay: sickPay,
         bonus_pay: bonusPay,
+        /** Записи премии из табеля (сумма + комментарий) для карточки сотрудника. */
+        bonus_lines: (cashPack.bonuses || []).map((line) => ({
+            amount: Number(line.amount) || 0,
+            note: line.note || '',
+        })),
         dayoff_pay: dayoffPay,
         business_trip_pay: businessTripPay,
         vacation_compensation: vacationCompensation,

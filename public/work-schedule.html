@@ -101,7 +101,8 @@
     font-weight: 500;
     color: #868e96;
     margin-top: 0.1rem;
-    white-space: nowrap;
+    white-space: normal;
+    max-width: 16rem;
   }
   .dg-ws-earn-chip.total { background: #e8f5e9; border: 1px solid #c8e6c9; }
   button.dg-ws-earn-chip.dg-ws-earn-salary {
@@ -2825,6 +2826,23 @@
             "</span>"
           : "");
     }
+    var bonusNotes = (Array.isArray(p.bonus_lines) ? p.bonus_lines : [])
+      .map(function (line) {
+        return String((line && line.note) || "").trim();
+      })
+      .filter(Boolean);
+    var bonusVal = p.bonus_pay;
+    var bonusHtml = false;
+    if (bonusNotes.length) {
+      bonusHtml = true;
+      bonusVal =
+        money(p.bonus_pay) +
+        bonusNotes
+          .map(function (note) {
+            return '<span class="dg-ws-earn-sub">' + escapeHtml(note) + "</span>";
+          })
+          .join("");
+    }
     // row: [label, value, isTotal, rawHtml, salaryClick, salesClick]
     var rows = [
       ["Часы за месяц", fmtHours(hoursM), false, true, false, false],
@@ -2841,7 +2859,7 @@
       ["Доплата за стаж", senVal, false, true, false, false],
       ["Отпускные", p.vacation_pay, false, false, false, false],
       ["Больничные", p.sick_pay, false, false, false, false],
-      ["Премия", p.bonus_pay, false, false, false, false],
+      ["Премия", bonusVal, false, !!bonusHtml, false, false],
       ["Итого к выплате", p.total, true, false, false, false],
     ];
     grid.innerHTML = rows
