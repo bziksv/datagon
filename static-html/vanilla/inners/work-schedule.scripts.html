@@ -1446,8 +1446,8 @@
       '<th class="dg-ws-pay-h" title="Накапало / оклад или ₽·ч">Оклад</th>' +
       '<th class="dg-ws-pay-h" title="Из продаж: к выплате только отгруженные; клик — правка">Премия</th>' +
       '<th class="dg-ws-pay-h" title="Накапало / полная за месяц">За стаж</th>' +
-      '<th class="dg-ws-pay-h" title="Отпуск, больничные и премия: несколько сумм с пояснением, входят в Итого">Отпуск / б/л</th>' +
-      '<th class="dg-ws-pay-h dg-ws-pay-total-h" title="Оклад + премия + стаж + отпуск/б/л (накапало) / плановый итог">Итого</th>' +
+      '<th class="dg-ws-pay-h" title="Отпуск, больничные и премия: несколько сумм с пояснением, входят в Итого">Отпуск / б/л / премия</th>' +
+      '<th class="dg-ws-pay-h dg-ws-pay-total-h" title="Оклад + премия + стаж + отпуск/б/л/премия (накапало) / плановый итог">Итого</th>' +
       '<th class="dg-ws-pay-h" title="Несколько выплат аванса с комментарием">Аванс</th>' +
       '<th class="dg-ws-pay-h" title="Несколько выплат остатка с комментарием">Остаток</th>' +
       '<th class="dg-ws-pay-h" title="Итого (накапало) − аванс − остаток">Долг</th>';
@@ -2090,7 +2090,7 @@
 
   function payCashKindTitle(kind) {
     if (kind === "remainder") return "Остаток";
-    if (kind === "leave" || kind === "vacation" || kind === "sick" || kind === "bonus") return "Отпуск / б/л";
+    if (kind === "leave" || kind === "vacation" || kind === "sick" || kind === "bonus") return "Отпуск / б/л / премия";
     return "Аванс";
   }
 
