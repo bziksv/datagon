@@ -420,6 +420,7 @@
       ["Доплата за стаж", senVal, false, true, false, false],
       ["Отпускные", p.vacation_pay, false, false, false, false],
       ["Больничные", p.sick_pay, false, false, false, false],
+      ["Премия", p.bonus_pay, false, false, false, false],
       ["Итого к выплате", p.total, true, false, false, false],
     ];
     grid.innerHTML = rows
@@ -1332,7 +1333,7 @@
     var hl = Number(emp.sheet_row_highlight) === 1 ? " dg-ws-hl" : "";
     var title =
       kind === "leave"
-        ? "Отпуск и больничные: несколько сумм с пояснением, входят в Итого"
+        ? "Отпуск, больничные и премия: несколько сумм с пояснением, входят в Итого"
         : "Несколько сумм, у каждой свой комментарий";
     return (
       '<td class="dg-ws-pay cell-click dg-ws-pay-cash' +
@@ -1428,7 +1429,7 @@
       '<th class="dg-ws-pay-h" title="Накапало / оклад или ₽·ч">Оклад</th>' +
       '<th class="dg-ws-pay-h" title="Из продаж: к выплате только отгруженные; клик — правка">Премия</th>' +
       '<th class="dg-ws-pay-h" title="Накапало / полная за месяц">За стаж</th>' +
-      '<th class="dg-ws-pay-h" title="Отпуск и больничные: несколько сумм с пояснением, входят в Итого">Отпуск / б/л</th>' +
+      '<th class="dg-ws-pay-h" title="Отпуск, больничные и премия: несколько сумм с пояснением, входят в Итого">Отпуск / б/л</th>' +
       '<th class="dg-ws-pay-h dg-ws-pay-total-h" title="Оклад + премия + стаж + отпуск/б/л (накапало) / плановый итог">Итого</th>' +
       '<th class="dg-ws-pay-h" title="Несколько выплат аванса с комментарием">Аванс</th>' +
       '<th class="dg-ws-pay-h" title="Несколько выплат остатка с комментарием">Остаток</th>' +
@@ -2072,16 +2073,24 @@
 
   function payCashKindTitle(kind) {
     if (kind === "remainder") return "Остаток";
-    if (kind === "leave" || kind === "vacation" || kind === "sick") return "Отпуск / б/л";
+    if (kind === "leave" || kind === "vacation" || kind === "sick" || kind === "bonus") return "Отпуск / б/л";
     return "Аванс";
   }
 
   function payCashLeaveTypeLabel(kind) {
-    return kind === "sick" ? "Больничный" : "Отпуск";
+    if (kind === "sick") return "Больничный";
+    if (kind === "bonus") return "Премия";
+    return "Отпуск";
+  }
+
+  function payCashLeaveTagClass(kind) {
+    if (kind === "sick") return "is-sick";
+    if (kind === "bonus") return "is-bonus";
+    return "is-vacation";
   }
 
   function isPayCashLeaveMode(kind) {
-    return kind === "leave" || kind === "vacation" || kind === "sick";
+    return kind === "leave" || kind === "vacation" || kind === "sick" || kind === "bonus";
   }
 
   function normalizePayCashKind(kind) {
@@ -2093,15 +2102,20 @@
   function selectedLeaveCashKind() {
     var sick = document.getElementById("dg-ws-paycash-kind-sick");
     if (sick && sick.checked) return "sick";
+    var bonus = document.getElementById("dg-ws-paycash-kind-bonus");
+    if (bonus && bonus.checked) return "bonus";
     return "vacation";
   }
 
   function setLeaveCashKind(kind) {
     var vac = document.getElementById("dg-ws-paycash-kind-vacation");
     var sick = document.getElementById("dg-ws-paycash-kind-sick");
+    var bonus = document.getElementById("dg-ws-paycash-kind-bonus");
     var isSick = kind === "sick";
-    if (vac) vac.checked = !isSick;
+    var isBonus = kind === "bonus";
+    if (vac) vac.checked = !isSick && !isBonus;
     if (sick) sick.checked = isSick;
+    if (bonus) bonus.checked = isBonus;
   }
 
   function syncPayCashLeaveTypeUi(on) {
@@ -2157,7 +2171,7 @@
         " · " +
         formatMonthRu(ctx.month) +
         (leaveMode
-          ? " · выберите тип (отпуск или больничный), можно несколько сумм"
+          ? " · выберите тип (отпуск, больничный или премия), можно несколько сумм"
           : " · можно добавить несколько сумм, у каждой свой комментарий");
     }
     var saveBtn = document.getElementById("dg-ws-paycash-save");
@@ -2171,10 +2185,9 @@
           .map(function (line) {
             var typeTag = "";
             if (leaveMode) {
-              var isSick = line.kind === "sick";
               typeTag =
                 '<span class="dg-ws-paycash-kind-tag ' +
-                (isSick ? "is-sick" : "is-vacation") +
+                payCashLeaveTagClass(line.kind) +
                 '">' +
                 escapeHtml(payCashLeaveTypeLabel(line.kind)) +
                 "</span>";
@@ -2215,6 +2228,8 @@
           escapeHtml(money(emp.vacation_sum || 0)) +
           "</strong> · больничные <strong>" +
           escapeHtml(money(emp.sick_sum || 0)) +
+          "</strong> · премия <strong>" +
+          escapeHtml(money(emp.bonus_sum || 0)) +
           "</strong> · всего в Итого <strong>" +
           escapeHtml(money(sum)) +
           "</strong> (из " +
@@ -2289,7 +2304,7 @@
     var note = document.getElementById("dg-ws-paycash-note");
     if (amount) amount.value = String(line.amount).replace(".", ",");
     if (note) note.value = line.note || "";
-    if (leaveMode) setLeaveCashKind(line.kind === "sick" ? "sick" : "vacation");
+    if (leaveMode) setLeaveCashKind(line.kind === "sick" || line.kind === "bonus" ? line.kind : "vacation");
     renderPayCashBody();
     if (amount) amount.focus();
   }

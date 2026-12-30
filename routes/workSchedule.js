@@ -150,11 +150,12 @@ function mapVacationRow(row) {
 
 /**
  * advance/remainder — выплаты из ИТОГО;
- * vacation/sick — отпуск / больничный (входят в ИТОГО и в карточки «Отпускные»/«Больничные»).
+ * vacation/sick/bonus — отпуск / больничный / премия из табеля
+ * (входят в ИТОГО и в карточки «Отпускные» / «Больничные» / «Премия»).
  * leave — legacy (до выбора типа), читаем как vacation.
  */
-const PAYROLL_CASH_KINDS = new Set(['advance', 'remainder', 'vacation', 'sick', 'leave']);
-const PAYROLL_LEAVE_KINDS = new Set(['vacation', 'sick', 'leave']);
+const PAYROLL_CASH_KINDS = new Set(['advance', 'remainder', 'vacation', 'sick', 'bonus', 'leave']);
+const PAYROLL_LEAVE_KINDS = new Set(['vacation', 'sick', 'bonus', 'leave']);
 
 function parsePayrollCashAmount(raw) {
     const n = Number(String(raw == null ? '' : raw).replace(/\s/g, '').replace(',', '.'));
@@ -169,17 +170,20 @@ function emptyPayrollCashPack() {
         leaves: [],
         vacations: [],
         sicks: [],
+        bonuses: [],
         advance_sum: 0,
         remainder_sum: 0,
         leave_sum: 0,
         vacation_sum: 0,
         sick_sum: 0,
+        bonus_sum: 0,
     };
 }
 
 function normalizeLeaveCashKind(kind) {
     const k = String(kind || '');
     if (k === 'sick') return 'sick';
+    if (k === 'bonus') return 'bonus';
     if (k === 'vacation' || k === 'leave') return 'vacation';
     return null;
 }
@@ -187,6 +191,7 @@ function normalizeLeaveCashKind(kind) {
 function payrollCashAuditAction(kind, verb) {
     if (kind === 'remainder') return `payout_remainder_${verb}`;
     if (kind === 'sick') return `payout_sick_${verb}`;
+    if (kind === 'bonus') return `payout_bonus_${verb}`;
     if (kind === 'vacation' || kind === 'leave') return `payout_vacation_${verb}`;
     return `payout_advance_${verb}`;
 }
@@ -230,6 +235,9 @@ async function loadPayrollCashMap(db, periodYm, employeeIds) {
             if (leaveKind === 'sick') {
                 pack.sicks.push(line);
                 pack.sick_sum = Math.round((pack.sick_sum + line.amount) * 100) / 100;
+            } else if (leaveKind === 'bonus') {
+                pack.bonuses.push(line);
+                pack.bonus_sum = Math.round((pack.bonus_sum + line.amount) * 100) / 100;
             } else {
                 pack.vacations.push(line);
                 pack.vacation_sum = Math.round((pack.vacation_sum + line.amount) * 100) / 100;
@@ -650,15 +658,24 @@ async function recalcPayroll(db, employeeId, periodYm) {
         premiumManual != null && Number.isFinite(premiumManual)
             ? manualPremiumAmount(premiumManual, premiumSource, worked, normDays)
             : premiumFromRule;
-    // Суммы из табеля (колонка «Отпуск / б/л»): vacation → Отпускные, sick → Больничные.
+    // Суммы из табеля (колонка «Отпуск / б/л»): vacation → Отпускные, sick → Больничные, bonus → Премия.
     const cashPack =
         (await loadPayrollCashMap(db, periodYm, [employeeId])).get(Number(employeeId)) ||
         emptyPayrollCashPack();
     const vacationPay = Math.round((Number(cashPack.vacation_sum) || 0) * 100) / 100;
     sickPay = Math.round((sickPay + (Number(cashPack.sick_sum) || 0)) * 100) / 100;
+    const bonusPay = Math.round((Number(cashPack.bonus_sum) || 0) * 100) / 100;
     const total =
         Math.round(
-            (base + premium + seniority + vacationPay + sickPay + dayoffPay + businessTripPay + vacationCompensation) *
+            (base +
+                premium +
+                seniority +
+                vacationPay +
+                sickPay +
+                bonusPay +
+                dayoffPay +
+                businessTripPay +
+                vacationCompensation) *
                 100
         ) / 100;
 
@@ -709,6 +726,7 @@ async function recalcPayroll(db, employeeId, periodYm) {
         seniority_bonus: seniority,
         vacation_pay: vacationPay,
         sick_pay: sickPay,
+        bonus_pay: bonusPay,
         dayoff_pay: dayoffPay,
         business_trip_pay: businessTripPay,
         vacation_compensation: vacationCompensation,
@@ -2562,11 +2580,13 @@ function createWorkScheduleRouter(db) {
                 leaves: [],
                 vacations: [],
                 sicks: [],
+                bonuses: [],
                 advance_sum: 0,
                 remainder_sum: 0,
                 leave_sum: 0,
                 vacation_sum: 0,
                 sick_sum: 0,
+                bonus_sum: 0,
                 debt: totalBase,
             });
         }
@@ -2583,11 +2603,13 @@ function createWorkScheduleRouter(db) {
             emp.leaves = pack.leaves;
             emp.vacations = pack.vacations;
             emp.sicks = pack.sicks;
+            emp.bonuses = pack.bonuses;
             emp.advance_sum = pack.advance_sum;
             emp.remainder_sum = pack.remainder_sum;
             emp.leave_sum = pack.leave_sum;
             emp.vacation_sum = pack.vacation_sum;
             emp.sick_sum = pack.sick_sum;
+            emp.bonus_sum = pack.bonus_sum;
             emp.total_accrued =
                 Math.round((Number(emp.total_accrued) + Number(emp.leave_sum || 0)) * 100) / 100;
             emp.total_planned =
@@ -2796,7 +2818,7 @@ function createWorkScheduleRouter(db) {
         });
     });
 
-    /** Аванс / остаток / отпуск / больничный табеля: несколько сумм с комментарием за месяц. */
+    /** Аванс / остаток / отпуск / больничный / премия табеля: несколько сумм с комментарием за месяц. */
     router.post('/sheet/payouts', async (req, res) => {
         const a = actorOf(req);
         if (!isAccounting(a)) return res.status(403).json({ success: false, error: 'forbidden' });
@@ -2809,11 +2831,11 @@ function createWorkScheduleRouter(db) {
         if (
             !employeeId ||
             !/^\d{4}-\d{2}$/.test(periodYm) ||
-            !['advance', 'remainder', 'vacation', 'sick'].includes(kind)
+            !['advance', 'remainder', 'vacation', 'sick', 'bonus'].includes(kind)
         ) {
             return res.status(400).json({
                 success: false,
-                error: 'bad params (kind: advance|remainder|vacation|sick)',
+                error: 'bad params (kind: advance|remainder|vacation|sick|bonus)',
             });
         }
         const amount = parsePayrollCashAmount(b.amount);
@@ -2864,7 +2886,7 @@ function createWorkScheduleRouter(db) {
             let want = String(b.kind).trim();
             if (want === 'leave') want = 'vacation';
             const rowLeave = PAYROLL_LEAVE_KINDS.has(String(row.kind || ''));
-            if (rowLeave && (want === 'vacation' || want === 'sick')) {
+            if (rowLeave && (want === 'vacation' || want === 'sick' || want === 'bonus')) {
                 nextKind = want;
             } else if (want !== String(row.kind) && want !== nextKind) {
                 return res.status(400).json({
