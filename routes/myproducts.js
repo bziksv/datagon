@@ -1802,6 +1802,64 @@ function myProductsRouterFactory(db, settings) {
         return cents;
     }
 
+    function normalizeManualPriceCurrency(raw, fallback) {
+        const cur = String(raw || fallback || 'RUB').trim().toUpperCase();
+        if (cur === 'RUR' || cur === '₽') return 'RUB';
+        if (cur === '$') return 'USD';
+        if (cur === '€') return 'EUR';
+        return cur || 'RUB';
+    }
+
+    /**
+     * Ручная цена: число + валюта ввода → валюта товара.
+     * Без price_currency считаем, что число уже в валюте товара (старые клиенты).
+     */
+    async function convertManualPriceToProductCurrency(amount, inputCurrency, productCurrency) {
+        const n = Number(amount);
+        if (!Number.isFinite(n) || n < 0) {
+            return { error: 'Некорректная цена' };
+        }
+        const productCur = normalizeManualPriceCurrency(productCurrency, 'RUB');
+        const inCur = normalizeManualPriceCurrency(inputCurrency, productCur);
+        const known = inCur === 'RUB' || inCur === 'USD' || inCur === 'EUR';
+        if (!known && inCur !== productCur) {
+            return { error: 'Неизвестная валюта ввода: ' + inCur };
+        }
+        if (inCur === productCur) {
+            return {
+                price: n,
+                converted: false,
+                input: n,
+                input_currency: inCur,
+                currency: productCur,
+            };
+        }
+        const fxSnap = await getFxRates();
+        const usdRate = Number(fxSnap.usd_to_rub || 90);
+        const eurRate = Number(fxSnap.eur_to_rub || 100);
+        const rub = toRub(n, inCur, usdRate, eurRate);
+        const target = fromRub(rub, productCur, usdRate, eurRate);
+        if (!Number.isFinite(target) || target < 0) {
+            return { error: 'Не удалось пересчитать цену из ' + inCur + ' в ' + productCur };
+        }
+        let rounded = 0;
+        if (target > 0) {
+            rounded = roundPriceForCurrency(target, productCur);
+            if (!Number.isFinite(rounded)) {
+                rounded = productCur === 'RUB' ? Math.round(target) : Math.round(target * 100) / 100;
+            }
+        }
+        return {
+            price: rounded,
+            converted: true,
+            input: n,
+            input_currency: inCur,
+            currency: productCur,
+            usd_to_rub: usdRate,
+            eur_to_rub: eurRate,
+        };
+    }
+
     function computeCompetitorTargetPrice(product, minPct, maxPct, usdRate, eurRate) {
         const candidates = [];
         if (Number.isFinite(Number(product.dealmed_price)) && Number(product.dealmed_price) > 0) {
@@ -2651,8 +2709,8 @@ function myProductsRouterFactory(db, settings) {
         if (!site_id || (!sku && !source_id)) {
             return res.status(400).json({ error: 'Не указан site_id и идентификатор товара (source_id/sku)' });
         }
-        const priceNum = Number(String(price).replace(',', '.'));
-        if (!Number.isFinite(priceNum) || priceNum < 0) {
+        const priceRaw = Number(String(price).replace(/\s/g, '').replace(',', '.'));
+        if (!Number.isFinite(priceRaw) || priceRaw < 0) {
             return res.status(400).json({ error: 'Некорректная цена' });
         }
         const hold = resolvePriceHoldUntil(body);
@@ -2666,6 +2724,15 @@ function myProductsRouterFactory(db, settings) {
             if (!product) {
                 return res.status(404).json({ error: 'Товар не найден' });
             }
+            const converted = await convertManualPriceToProductCurrency(
+                priceRaw,
+                body.price_currency,
+                product.currency || 'RUB'
+            );
+            if (converted.error) {
+                return res.status(400).json({ error: converted.error });
+            }
+            const priceNum = converted.price;
             const [sites] = await db.query('SELECT * FROM my_sites WHERE id = ?', [siteIdNum]);
             if (!sites.length) {
                 return res.status(404).json({ error: 'Сайт не найден' });
@@ -2695,8 +2762,14 @@ function myProductsRouterFactory(db, settings) {
             );
             return res.json({
                 success: true,
-                message: 'Цена записана в CMS, синк с конкурентов заморожен',
-                data: meta || {}
+                message: converted.converted
+                    ? 'Цена пересчитана в ' + converted.currency + ', записана в CMS, синк заморожен'
+                    : 'Цена записана в CMS, синк с конкурентов заморожен',
+                data: Object.assign({}, meta || {}, {
+                    price_input: converted.input,
+                    price_input_currency: converted.input_currency,
+                    price_converted: converted.converted,
+                }),
             });
         } catch (e) {
             console.error('Error set-manual-price:', e);
@@ -2822,8 +2895,8 @@ function myProductsRouterFactory(db, settings) {
                 error: 'Не указан site_id и идентификатор товара (source_id/sku)',
             });
         }
-        const priceNum = Number(String(price).replace(',', '.'));
-        if (!Number.isFinite(priceNum) || priceNum < 0) {
+        const priceRaw = Number(String(price).replace(/\s/g, '').replace(',', '.'));
+        if (!Number.isFinite(priceRaw) || priceRaw < 0) {
             return res.status(400).json({ error: 'Некорректная акционная цена' });
         }
         const untilRes = resolvePriceHoldUntil(body);
@@ -2838,6 +2911,15 @@ function myProductsRouterFactory(db, settings) {
             if (!product) {
                 return res.status(404).json({ error: 'Товар не найден' });
             }
+            const converted = await convertManualPriceToProductCurrency(
+                priceRaw,
+                body.price_currency,
+                product.currency || 'RUB'
+            );
+            if (converted.error) {
+                return res.status(400).json({ error: converted.error });
+            }
+            const priceNum = converted.price;
             const [sites] = await db.query('SELECT * FROM my_sites WHERE id = ?', [siteIdNum]);
             if (!sites.length) {
                 return res.status(404).json({ error: 'Сайт не найден' });
@@ -2958,8 +3040,17 @@ function myProductsRouterFactory(db, settings) {
             }
             return res.json({
                 success: true,
-                message: 'Акционная цена записана в CMS, наклейка «Скидка» до ' + untilRes.until,
-                data: rows[0],
+                message: converted.converted
+                    ? 'Акционная цена пересчитана в ' +
+                      converted.currency +
+                      ', записана в CMS, наклейка «Скидка» до ' +
+                      untilRes.until
+                    : 'Акционная цена записана в CMS, наклейка «Скидка» до ' + untilRes.until,
+                data: Object.assign({}, rows[0] || {}, {
+                    price_input: converted.input,
+                    price_input_currency: converted.input_currency,
+                    price_converted: converted.converted,
+                }),
                 cms_sync,
             });
         } catch (e) {

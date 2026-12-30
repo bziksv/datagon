@@ -196,7 +196,7 @@
     body.datagon-vanilla-body[data-dg-active-nav="my-products"] .dg-mp-confirm-overlay .dg-mp-confirm-panel {
       position: relative;
       z-index: 1;
-      width: min(440px, 100%);
+      width: min(520px, 100%);
     }
     body.datagon-vanilla-body[data-dg-active-nav="my-products"] .dg-mp-hold-btn {
       min-width: 2.25rem;
@@ -2242,8 +2242,20 @@
               <div class="card-body">
                 <p class="mb-2" id="dg-mp-confirm-text"></p>
                 <div id="dg-mp-confirm-price-wrap" class="mb-2 d-none">
-                  <label class="form-label" for="dg-mp-confirm-price">Цена</label>
-                  <input type="number" step="0.01" min="0" class="form-control" id="dg-mp-confirm-price" />
+                  <label class="form-label" for="dg-mp-confirm-price" id="dg-mp-confirm-price-label">Цена</label>
+                  <div class="input-group">
+                    <input type="text" inputmode="decimal" autocomplete="off" class="form-control" id="dg-mp-confirm-price" />
+                    <select class="form-select" id="dg-mp-confirm-price-currency" aria-label="Валюта ввода" style="max-width: 7.5rem"></select>
+                  </div>
+                  <p class="small text-muted mb-0 mt-1" id="dg-mp-confirm-price-preview"></p>
+                  <p class="small text-muted mb-0 mt-1" id="dg-mp-confirm-price-hint"></p>
+                  <div id="dg-mp-confirm-price-warn" class="alert alert-warning py-2 px-2 mt-2 mb-0 d-none" role="status">
+                    <div class="small mb-2" id="dg-mp-confirm-price-warn-text"></div>
+                    <div class="d-flex flex-wrap gap-2">
+                      <button type="button" class="btn btn-sm btn-warning" id="dg-mp-confirm-price-as-rub" data-dg-no-activity="1">Это рубли — пересчитать</button>
+                      <button type="button" class="btn btn-sm btn-outline-secondary" id="dg-mp-confirm-price-as-site" data-dg-no-activity="1">Записать как валюту сайта</button>
+                    </div>
+                  </div>
                 </div>
                 <div id="dg-mp-confirm-restore-wrap" class="mb-2 d-none">
                   <div class="form-label mb-1">После окончания срока</div>
@@ -5042,6 +5054,254 @@
         return ov;
       }
 
+      function normalizeMpCurrency(raw, fallback) {
+        var cur = String(raw || fallback || "RUB").trim().toUpperCase();
+        if (cur === "RUR" || cur === "₽") return "RUB";
+        if (cur === "$") return "USD";
+        if (cur === "€") return "EUR";
+        return cur || "RUB";
+      }
+
+      function mpFxRates() {
+        var r = getUsdEurForRow();
+        return { usd: r.usd, eur: r.eur };
+      }
+
+      function mpToRub(price, currency) {
+        var fx = mpFxRates();
+        return toRubValue(price, currency, fx.usd, fx.eur);
+      }
+
+      function mpFromRub(rubValue, targetCurrency) {
+        var n = Number(rubValue);
+        if (!Number.isFinite(n)) return null;
+        var cur = normalizeMpCurrency(targetCurrency, "RUB");
+        var fx = mpFxRates();
+        if (cur === "RUB") return n;
+        if (cur === "USD") return n / Math.max(0.0001, fx.usd);
+        if (cur === "EUR") return n / Math.max(0.0001, fx.eur);
+        return null;
+      }
+
+      function mpRoundPrice(value, currency) {
+        var n = Number(value);
+        if (!Number.isFinite(n) || n < 0) return NaN;
+        if (n === 0) return 0;
+        var cur = normalizeMpCurrency(currency, "RUB");
+        if (cur === "RUB") return Math.round(n);
+        return Math.round(n * 100) / 100;
+      }
+
+      function parseMpPriceInput(raw) {
+        if (window.DatagonFmt && typeof window.DatagonFmt.parseNumberInput === "function") {
+          return window.DatagonFmt.parseNumberInput(raw);
+        }
+        var s = String(raw == null ? "" : raw).trim().replace(/\s/g, "").replace(",", ".");
+        if (!s) return null;
+        var n = Number(s);
+        return Number.isFinite(n) ? n : null;
+      }
+
+      function formatMpAmount(value) {
+        var n = Number(value);
+        if (!Number.isFinite(n)) return "—";
+        if (window.DatagonFmt && typeof window.DatagonFmt.formatNumber === "function") {
+          return window.DatagonFmt.formatNumber(n, { minFractionDigits: 2, maxFractionDigits: 2 });
+        }
+        return formatMoney(n);
+      }
+
+      function convertMpPriceToProduct(amount, inputCurrency, productCurrency) {
+        var n = Number(amount);
+        if (!Number.isFinite(n) || n < 0) return { error: "Некорректная цена" };
+        var productCur = normalizeMpCurrency(productCurrency, "RUB");
+        var inCur = normalizeMpCurrency(inputCurrency, productCur);
+        if (inCur === productCur) {
+          return { price: n, converted: false, input: n, input_currency: inCur, currency: productCur };
+        }
+        var rub = mpToRub(n, inCur);
+        var target = mpFromRub(rub, productCur);
+        var rounded = mpRoundPrice(target, productCur);
+        if (!Number.isFinite(rounded) || rounded < 0) {
+          return { error: "Не удалось пересчитать цену из " + inCur + " в " + productCur };
+        }
+        return {
+          price: rounded,
+          converted: true,
+          input: n,
+          input_currency: inCur,
+          currency: productCur,
+        };
+      }
+
+      function mpCompetitorRubPrices(row) {
+        var out = [];
+        if (!row) return out;
+        var dm = Number(row.dealmed_price);
+        if (Number.isFinite(dm) && dm > 0) {
+          out.push({
+            label: "ДМ",
+            rub: mpToRub(dm, row.dealmed_currency || "RUB"),
+            raw: dm,
+            currency: normalizeMpCurrency(row.dealmed_currency, "RUB"),
+          });
+        }
+        var mk = Number(row.medkompleks_price);
+        if (Number.isFinite(mk) && mk > 0) {
+          out.push({
+            label: "МК",
+            rub: mpToRub(mk, row.medkompleks_currency || "RUB"),
+            raw: mk,
+            currency: normalizeMpCurrency(row.medkompleks_currency, "RUB"),
+          });
+        }
+        return out;
+      }
+
+      function mpLooksLikeCompetitorRub(row, amount, inputCurrency) {
+        var productCur = normalizeMpCurrency(row && row.currency, "RUB");
+        var inCur = normalizeMpCurrency(inputCurrency, productCur);
+        if (productCur === "RUB" || inCur === "RUB") return null;
+        var n = Number(amount);
+        if (!Number.isFinite(n) || n <= 0) return null;
+        var comps = mpCompetitorRubPrices(row);
+        for (var i = 0; i < comps.length; i++) {
+          var rub = Number(comps[i].rub);
+          if (!Number.isFinite(rub) || rub <= 0) continue;
+          if (Math.abs(n - rub) / rub <= 0.01) return comps[i];
+        }
+        return null;
+      }
+
+      function fillMpConfirmCurrencySelect(row) {
+        var sel = document.getElementById("dg-mp-confirm-price-currency");
+        if (!sel) return;
+        var productCur = normalizeMpCurrency(row && row.currency, "RUB");
+        var opts = [productCur];
+        if (productCur !== "RUB") opts.push("RUB");
+        if (productCur !== "USD") opts.push("USD");
+        if (productCur !== "EUR") opts.push("EUR");
+        sel.innerHTML = "";
+        opts.forEach(function (c) {
+          var o = document.createElement("option");
+          o.value = c;
+          o.textContent = c;
+          sel.appendChild(o);
+        });
+        sel.value = productCur;
+        sel.classList.toggle("d-none", opts.length < 2);
+      }
+
+      function refreshMpConfirmPricePreview() {
+        var st = mpConfirmState || {};
+        var row = st.priceRow || null;
+        var wrap = document.getElementById("dg-mp-confirm-price-wrap");
+        var label = document.getElementById("dg-mp-confirm-price-label");
+        var inp = document.getElementById("dg-mp-confirm-price");
+        var sel = document.getElementById("dg-mp-confirm-price-currency");
+        var preview = document.getElementById("dg-mp-confirm-price-preview");
+        var hint = document.getElementById("dg-mp-confirm-price-hint");
+        var warn = document.getElementById("dg-mp-confirm-price-warn");
+        var warnText = document.getElementById("dg-mp-confirm-price-warn-text");
+        if (!st.showPrice || !wrap || wrap.classList.contains("d-none")) return;
+        var productCur = normalizeMpCurrency(row && row.currency, "RUB");
+        var inCur = normalizeMpCurrency(sel && sel.value, productCur);
+        if (label) label.textContent = "Цена, " + inCur;
+        var amount = parseMpPriceInput(inp && inp.value);
+        var hintBits = [];
+        if (productCur !== "RUB") {
+          hintBits.push("Можно ввести RUB — пересчитаем в " + productCur + " по курсу ЦБ");
+        }
+        if (row && row.price != null && Number.isFinite(Number(row.price))) {
+          hintBits.push("Сейчас на сайте: " + formatMpAmount(row.price) + " " + productCur);
+        }
+        mpCompetitorRubPrices(row).forEach(function (c) {
+          var line = "Цена " + c.label + ": " + formatMpAmount(c.raw) + " " + c.currency;
+          if (productCur !== "RUB" && Number.isFinite(c.rub)) {
+            var asSite = mpRoundPrice(mpFromRub(c.rub, productCur), productCur);
+            if (Number.isFinite(asSite)) line += " ≈ " + formatMpAmount(asSite) + " " + productCur;
+          }
+          hintBits.push(line);
+        });
+        if (hint) hint.textContent = hintBits.join(" · ");
+        var converted = amount == null ? null : convertMpPriceToProduct(amount, inCur, productCur);
+        if (preview) {
+          if (!converted || converted.error) {
+            preview.textContent = "";
+          } else {
+            var cmsRub = mpToRub(converted.price, productCur);
+            var txt =
+              "В CMS запишем: " + formatMpAmount(converted.price) + " " + productCur;
+            if (productCur !== "RUB" && Number.isFinite(cmsRub)) {
+              txt += " · на сайте ≈ " + formatMpAmount(cmsRub) + " RUB";
+            }
+            if (converted.converted) {
+              txt +=
+                " (из " + formatMpAmount(converted.input) + " " + converted.input_currency + ")";
+            }
+            preview.textContent = txt;
+          }
+        }
+        var look = amount == null ? null : mpLooksLikeCompetitorRub(row, amount, inCur);
+        var siteOk = !!(st.priceSiteCurrencyAck);
+        if (warn && warnText) {
+          if (look && !siteOk) {
+            var cmsGuess = converted && !converted.error ? converted.price : amount;
+            var cmsGuessRub = mpToRub(cmsGuess, productCur);
+            warn.classList.remove("d-none");
+            warnText.textContent =
+              formatMpAmount(amount) +
+              " совпадает с ценой " +
+              look.label +
+              " в рублях. Если ввести это как " +
+              productCur +
+              ", в CMS уйдёт " +
+              formatMpAmount(cmsGuess) +
+              " " +
+              productCur +
+              (Number.isFinite(cmsGuessRub)
+                ? " (≈ " + formatMpAmount(cmsGuessRub) + " RUB)"
+                : "") +
+              ".";
+          } else {
+            warn.classList.add("d-none");
+            warnText.textContent = "";
+          }
+        }
+      }
+
+      function readMpConfirmPriceDecision() {
+        var st = mpConfirmState || {};
+        var row = st.priceRow || {};
+        var inp = document.getElementById("dg-mp-confirm-price");
+        var sel = document.getElementById("dg-mp-confirm-price-currency");
+        var productCur = normalizeMpCurrency(row.currency, "RUB");
+        var inCur = normalizeMpCurrency(sel && sel.value, productCur);
+        var amount = parseMpPriceInput(inp && inp.value);
+        if (amount == null || amount < 0) {
+          return { ok: false, error: "Некорректная цена" };
+        }
+        var look = mpLooksLikeCompetitorRub(row, amount, inCur);
+        if (look && !st.priceSiteCurrencyAck) {
+          return {
+            ok: false,
+            error:
+              "Число похоже на цену " +
+              look.label +
+              " в рублях. Выберите RUB или подтвердите запись в валюте сайта.",
+          };
+        }
+        var converted = convertMpPriceToProduct(amount, inCur, productCur);
+        if (converted.error) return { ok: false, error: converted.error };
+        return {
+          ok: true,
+          price: amount,
+          price_currency: inCur,
+          product_price: converted.price,
+          converted: converted.converted,
+        };
+      }
+
       function openMpConfirm(opts) {
         var o = opts || {};
         mpConfirmState = o;
@@ -5067,6 +5327,10 @@
               o.price != null && o.price !== ""
                 ? String(o.price)
                 : "";
+            fillMpConfirmCurrencySelect(o.priceRow);
+            o.priceSiteCurrencyAck = false;
+            mpConfirmState = o;
+            refreshMpConfirmPricePreview();
           } else {
             priceWrap.classList.add("d-none");
           }
@@ -5120,13 +5384,50 @@
           closeMpConfirm();
           if (st && st._resolve) st._resolve({ ok: false });
         });
+        var priceInpLive = document.getElementById("dg-mp-confirm-price");
+        if (priceInpLive) {
+          priceInpLive.addEventListener("input", function () {
+            if (mpConfirmState) mpConfirmState.priceSiteCurrencyAck = false;
+            refreshMpConfirmPricePreview();
+          });
+        }
+        var priceCurLive = document.getElementById("dg-mp-confirm-price-currency");
+        if (priceCurLive) {
+          priceCurLive.addEventListener("change", function () {
+            if (mpConfirmState) mpConfirmState.priceSiteCurrencyAck = false;
+            refreshMpConfirmPricePreview();
+          });
+        }
+        var asRubBtn = document.getElementById("dg-mp-confirm-price-as-rub");
+        if (asRubBtn) {
+          asRubBtn.addEventListener("click", function () {
+            var sel = document.getElementById("dg-mp-confirm-price-currency");
+            if (sel) sel.value = "RUB";
+            if (mpConfirmState) mpConfirmState.priceSiteCurrencyAck = false;
+            refreshMpConfirmPricePreview();
+          });
+        }
+        var asSiteBtn = document.getElementById("dg-mp-confirm-price-as-site");
+        if (asSiteBtn) {
+          asSiteBtn.addEventListener("click", function () {
+            if (mpConfirmState) mpConfirmState.priceSiteCurrencyAck = true;
+            refreshMpConfirmPricePreview();
+          });
+        }
         var okBtn = document.getElementById("dg-mp-confirm-ok");
         if (okBtn) {
           okBtn.addEventListener("click", function () {
             var st = mpConfirmState;
             if (!st || !st._resolve) return;
-            var priceInp = document.getElementById("dg-mp-confirm-price");
-            var priceVal = priceInp ? priceInp.value : null;
+            var priceDecision = null;
+            if (st.showPrice) {
+              priceDecision = readMpConfirmPriceDecision();
+              if (!priceDecision.ok) {
+                notifyMp("warning", priceDecision.error || "Некорректная цена");
+                refreshMpConfirmPricePreview();
+                return;
+              }
+            }
             var restoreYes = document.getElementById("dg-mp-confirm-restore-yes");
             var restoreOnEnd = !(restoreYes && restoreYes.checked === false);
             if (st.showRestoreChoice) {
@@ -5134,7 +5435,13 @@
             }
             var resolve = st._resolve;
             closeMpConfirm();
-            resolve({ ok: true, price: priceVal, restore_on_end: restoreOnEnd ? 1 : 0 });
+            resolve({
+              ok: true,
+              price: priceDecision ? priceDecision.price : null,
+              price_currency: priceDecision ? priceDecision.price_currency : null,
+              product_price: priceDecision ? priceDecision.product_price : null,
+              restore_on_end: restoreOnEnd ? 1 : 0,
+            });
           });
         }
         var altBtn = document.getElementById("dg-mp-confirm-alt");
@@ -5178,22 +5485,23 @@
             beforeLabel,
           showPrice: true,
           price: preset,
+          priceRow: row,
           showRestoreChoice: true,
           restoreOnEnd: true,
           okText: "Поставить скидку",
           okClass: "btn-danger",
         }).then(function (res) {
           if (!res || !res.ok) return;
-          var p = Number(String(res.price != null ? res.price : preset).replace(",", "."));
+          var p = Number(res.price);
           if (!Number.isFinite(p) || p < 0) {
             notifyMp("danger", "Некорректная акционная цена");
             return;
           }
-          return postSetSale(row, p, days, res.restore_on_end !== 0);
+          return postSetSale(row, p, days, res.restore_on_end !== 0, res.price_currency);
         });
       }
 
-      function postSetSale(row, price, days, restoreOnEnd) {
+      function postSetSale(row, price, days, restoreOnEnd, priceCurrency) {
         if (myProductsRowActionBusy) return Promise.resolve();
         myProductsRowActionBusy = true;
         refreshMyProductsHeavyButtons();
@@ -5208,6 +5516,7 @@
               sku: row.sku,
               source_id: row.source_id || undefined,
               price: price,
+              price_currency: priceCurrency || row.currency || "RUB",
               hold_days: days,
               restore_on_end: restoreOnEnd === false ? 0 : 1,
             }),
@@ -5249,7 +5558,9 @@
               "Скидка до " +
                 formatHoldUntilShort(row.sale_until) +
                 " · " +
-                formatMoney(price) +
+                formatMpAmount(row.sale_price) +
+                " " +
+                normalizeMpCurrency(row.currency, "RUB") +
                 " на сайт" +
                 (Number(row.sale_restore_on_end) === 1
                   ? " · после срока вернём прежнюю цену"
@@ -5283,22 +5594,28 @@
               ". Снятие не меняет цену в CMS.",
             showPrice: true,
             price: row.price,
+            priceRow: row,
             okText: "Записать / продлить",
             okClass: "btn-warning",
             altText: "Снять заморозку",
           }).then(function (res) {
             if (!res || !res.ok) return;
             if (res.alt) return postClearPriceHold(row);
-            var p = Number(String(res.price != null ? res.price : row.price).replace(",", "."));
+            var p = Number(res.price);
             if (!Number.isFinite(p) || p < 0) {
               notifyMp("danger", "Некорректная цена");
               return;
             }
+            var productPrice = Number(res.product_price);
             var cur = Number(row.price);
-            if (Number.isFinite(cur) && Math.abs(cur - p) < 0.00001) {
+            if (
+              Number.isFinite(cur) &&
+              Number.isFinite(productPrice) &&
+              Math.abs(cur - productPrice) < 0.00001
+            ) {
               return postSetPriceHold(row, days);
             }
-            return postSetManualPrice(row, p, days);
+            return postSetManualPrice(row, p, days, res.price_currency);
           });
           return;
         }
@@ -5319,20 +5636,26 @@
             ". Можно сразу указать другую цену — тогда запишем в CMS сайта.",
           showPrice: true,
           price: row.price,
+          priceRow: row,
           okText: wasExpired ? "Заморозить снова" : "Заморозить",
           okClass: "btn-warning",
         }).then(function (res) {
           if (!res || !res.ok) return;
-          var p = Number(String(res.price != null ? res.price : row.price).replace(",", "."));
+          var p = Number(res.price);
           if (!Number.isFinite(p) || p < 0) {
             notifyMp("danger", "Некорректная цена");
             return;
           }
+          var productPrice = Number(res.product_price);
           var cur = Number(row.price);
-          if (Number.isFinite(cur) && Math.abs(cur - p) < 0.00001) {
+          if (
+            Number.isFinite(cur) &&
+            Number.isFinite(productPrice) &&
+            Math.abs(cur - productPrice) < 0.00001
+          ) {
             return postSetPriceHold(row, days);
           }
-          return postSetManualPrice(row, p, days);
+          return postSetManualPrice(row, p, days, res.price_currency);
         });
       }
 
@@ -5377,7 +5700,7 @@
           });
       }
 
-      function postSetManualPrice(row, price, days) {
+      function postSetManualPrice(row, price, days, priceCurrency) {
         if (myProductsRowActionBusy) return Promise.resolve();
         myProductsRowActionBusy = true;
         refreshMyProductsHeavyButtons();
@@ -5390,6 +5713,7 @@
             sku: row.sku,
             source_id: row.source_id || undefined,
             price: price,
+            price_currency: priceCurrency || row.currency || "RUB",
             hold_days: days,
             confirm: true,
           }),
@@ -5412,7 +5736,19 @@
             });
             notifyMp(
               "success",
-              "Цена записана в CMS, заморозка до " + formatHoldUntilShort(d.price_hold_until)
+              (d.price_converted
+                ? "Цена " +
+                  formatMpAmount(d.price_input) +
+                  " " +
+                  (d.price_input_currency || "") +
+                  " → " +
+                  formatMpAmount(d.price != null ? d.price : price) +
+                  " " +
+                  normalizeMpCurrency(d.currency || row.currency, "RUB") +
+                  " записана в CMS"
+                : "Цена записана в CMS") +
+                ", заморозка до " +
+                formatHoldUntilShort(d.price_hold_until)
             );
             renderRows(lastRows || []);
           })
