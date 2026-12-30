@@ -2898,6 +2898,7 @@
 
       var lastFx = { usd_to_rub: 90, eur_to_rub: 100 };
       var lastFxUpdatedAt = null;
+      var lastFxCbrDate = null;
       var siteNameById = {};
       var siteById = {};
       var DEFAULT_VISIBLE_COLS = [
@@ -4921,13 +4922,19 @@
             eur_to_rub: Number(fx.eur_to_rub || 0),
           };
           lastFxUpdatedAt = fx.updated_at || fx.updatedAt;
+          lastFxCbrDate = fx.cbr_date || null;
           var fxEl = document.getElementById("dg-fx-hint");
           if (fxEl) {
+            var cbrDateLabel =
+              lastFxCbrDate && window.DatagonFmt && DatagonFmt.formatDate
+                ? DatagonFmt.formatDate(lastFxCbrDate)
+                : "";
             fxEl.textContent =
               "FX: USD " +
               lastFx.usd_to_rub.toFixed(2) +
               " | EUR " +
               lastFx.eur_to_rub.toFixed(2) +
+              (cbrDateLabel ? " | ЦБ на " + cbrDateLabel : "") +
               " | Обновлен: " +
               formatFxUpdatedLabel(lastFxUpdatedAt);
           }

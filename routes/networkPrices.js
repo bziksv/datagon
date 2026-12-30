@@ -919,6 +919,7 @@ function networkPricesRouterFactory(db, appSettings) {
                     eur_to_rub: fx.eur_to_rub,
                     updated_at: fx.updated_at,
                     source: fx.source,
+                    cbr_date: fx.cbr_date || null,
                 },
                 total,
                 limit: Math.min(300, Math.max(1, Number(limit) || 100)),

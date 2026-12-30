@@ -2179,10 +2179,16 @@
           var fx = state.fx || {};
           var eur = fx.eur_to_rub != null ? Number(fx.eur_to_rub).toFixed(2) : "—";
           var usd = fx.usd_to_rub != null ? Number(fx.usd_to_rub).toFixed(2) : "—";
+          var cbrDateLabel =
+            fx.cbr_date && window.DatagonFmt && DatagonFmt.formatDate
+              ? DatagonFmt.formatDate(fx.cbr_date)
+              : "";
           hint.textContent =
             "Δ % сайта: " +
             (state.pricePct != null ? state.pricePct : "—") +
-            " · курс ЦБ: EUR " +
+            " · курс ЦБ" +
+            (cbrDateLabel ? " на " + cbrDateLabel : "") +
+            ": EUR " +
             eur +
             " / USD " +
             usd +

@@ -650,7 +650,8 @@ function myProductsRouterFactory(db, settings) {
             usd_to_rub: Number(fx.usd_to_rub || 90),
             eur_to_rub: Number(fx.eur_to_rub || 100),
             updated_at: fx.updated_at,
-            source: fx.source || 'fallback'
+            source: fx.source || 'fallback',
+            cbr_date: fx.cbr_date || null
         });
     });
 

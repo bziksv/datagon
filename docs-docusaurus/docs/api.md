@@ -532,9 +532,9 @@ Body: `{ source_site_id?, targets: [{ site_id, enabled, price_pct|null }] }`. П
 
 Query: `target_site_id` (обяз.), `link_status` (`all` | `linked` | `unlinked` | `source_only` | `target_only`), `search`, `limit`, `offset`.
 
-Ответ: `{ success, enabled, price_pct, fx: { usd_to_rub, eur_to_rub, updated_at, source }, total, data[] }` — строки с полями эталона/цели (`source_url` / `target_url`, `source_currency` / `target_currency`), **`target_price` = живая цена витрины CMS** (Bitrix `PRICES` по артикулу / view; не кэш `my_products` после синка), `target_price_cached` (значение из Datagon, если подменили), `target_price_source`, `proposed_price` (**всегда RUB**), `proposed_currency`, `source_price_rub`, `fx_applied`, `delta_pct_vs_proposed` (живая цель vs предл. в рублях), `link_kind` / `link_status`, `target_source_enabled` (0 = деактивирован на сателлите, строка остаётся в матрице).
+Ответ: `{ success, enabled, price_pct, fx: { usd_to_rub, eur_to_rub, updated_at, source, cbr_date }, total, data[] }` — строки с полями эталона/цели (`source_url` / `target_url`, `source_currency` / `target_currency`), **`target_price` = живая цена витрины CMS** (Bitrix `PRICES` по артикулу / view; не кэш `my_products` после синка), `target_price_cached` (значение из Datagon, если подменили), `target_price_source`, `proposed_price` (**всегда RUB**), `proposed_currency`, `source_price_rub`, `fx_applied`, `delta_pct_vs_proposed` (живая цель vs предл. в рублях), `link_kind` / `link_status`, `target_source_enabled` (0 = деактивирован на сателлите, строка остаётся в матрице).
 
-**Валюта:** EUR/USD эталона → RUB по курсу ЦБ (`lib/datagonFxRates.js`, cbr-xml-daily, как «Мои товары»), затем × `(1 + price_pct/100)`. `POST /apply` и автосинк пишут рубли.
+**Валюта:** EUR/USD эталона → RUB по курсу ЦБ на текущую дату Москвы (`lib/datagonFxRates.js`, cbr-xml-daily, как «Мои товары»; завтрашний уже опубликованный курс не берём), затем × `(1 + price_pct/100)`. `POST /apply` и автосинк пишут рубли.
 
 Сортировка: **сначала свежие** (ручная связь `created_at` / задача контенту `updated_at` DESC), затем `target_product_id` DESC.
 ### GET `/api/network-prices/resolve-product`
@@ -633,7 +633,7 @@ Query:
 Справочник сайтов для фильтра «Сайт» на `/my-products.html`. Право страницы **`my-products`** (`view`/`full`) — **не** требует доступ к `/my-sites`. Ответ: `{ success, items: [{ id, name, domain, cms_type }] }` (без `db_pass` и прочих секретов).
 
 ### GET `/api/my-products/fx-rates`
-Курсы USD/EUR к рублю для UI. Query: `force=1` — принудительно подтянуть с ЦБ (иначе используется кэш на сервере).
+Курсы USD/EUR к рублю для UI. Query: `force=1` — принудительно подтянуть с ЦБ (иначе используется кэш на сервере). Берётся курс ЦБ **на текущую календарную дату Москвы**: если в `daily_json` поле `Date` уже завтрашнее (ЦБ публикует курс заранее), используются `Previous` / `PreviousDate`. Ответ: `usd_to_rub`, `eur_to_rub`, `updated_at`, `source`, `cbr_date` (`YYYY-MM-DD` даты действия курса).
 
 ### POST `/api/my-products/refresh-one`
 Обновить один товар из внешнего источника.
